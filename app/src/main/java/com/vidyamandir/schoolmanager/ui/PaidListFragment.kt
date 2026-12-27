@@ -53,7 +53,9 @@ class PaidListFragment : Fragment() {
             val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
             val paidList = mutableListOf<Student>()
 
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             for (student in students) {
+                if (student.admissionYear > currentYear) continue
                 val studentPayments = db.schoolDao().getAllStudentPayments(student.id).first()
                 val paidAmounts = FeeCalculator.parsePaidMonthAmounts(studentPayments, student.monthlyFee)
                 val hasUnpaid = FeeCalculator.calculateDueMonthsWithAmounts(

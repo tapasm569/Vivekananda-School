@@ -192,7 +192,9 @@ class FeeCollectionActivity : AppCompatActivity() {
     }
 
     private fun studentLabel(student: Student): String {
-        return "${student.fullName} (${student.displayClass}) - Roll ${student.rollNo}"
+        val curYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val tag = if (student.admissionYear > curYear) " [${student.admissionYear}]" else ""
+        return "${student.fullName} (${student.displayClass}) - Roll ${student.rollNo}$tag"
     }
 
     private fun filterVisibleStudents(query: String) {
@@ -248,7 +250,7 @@ class FeeCollectionActivity : AppCompatActivity() {
 
     private fun displayStudentInfo(student: Student) {
         binding.tvSelectedStudentName.text = "${student.fullName} (Roll: ${student.rollNo})"
-        binding.tvSelectedStudentMeta.text = "Class: ${student.displayClass} | Monthly Fee: ₹${student.monthlyFee}"
+        binding.tvSelectedStudentMeta.text = "Class: ${student.displayClass} | Session: ${student.admissionYear} | Monthly Fee: ₹${student.monthlyFee}"
     }
 
     private fun loadStudentFeeMonths(student: Student) {

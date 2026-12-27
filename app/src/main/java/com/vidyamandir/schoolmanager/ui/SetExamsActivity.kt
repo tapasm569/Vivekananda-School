@@ -143,7 +143,7 @@ class SetExamsActivity : AppCompatActivity() {
         val examName = binding.etExamName.text?.toString()?.trim().orEmpty()
         val examDate = binding.etExamDate.text?.toString()?.trim().orEmpty()
         val oldExam = editingExam
-        val academicYear = oldExam?.academicYear ?: 2026
+        val academicYear = oldExam?.academicYear ?: java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
 
         if (selectedClass.isBlank() || examName.isBlank() || examDate.isBlank()) {
             Toast.makeText(this, "Please enter class, exam name and date", Toast.LENGTH_SHORT).show()

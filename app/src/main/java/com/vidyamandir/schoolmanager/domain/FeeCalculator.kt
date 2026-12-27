@@ -125,7 +125,7 @@ object FeeCalculator {
         paidPeriodKeys: Set<String>,
         rules: List<LateFeeRule>,
         currentCalendar: Calendar = Calendar.getInstance(),
-        startYear: Int = 2026
+        startYear: Int = student.admissionYear
     ): List<MonthDueStatus> {
         val map = paidPeriodKeys.associateWith { student.monthlyFee }
         return calculateDueMonthsWithAmounts(student, map, rules, currentCalendar, startYear)
@@ -136,7 +136,7 @@ object FeeCalculator {
         paidAmounts: Map<String, Double>,
         rules: List<LateFeeRule>,
         currentCalendar: Calendar = Calendar.getInstance(),
-        startYear: Int = 2026
+        startYear: Int = student.admissionYear
     ): List<MonthDueStatus> {
 
         val currentYear = currentCalendar.get(Calendar.YEAR)
@@ -148,11 +148,12 @@ object FeeCalculator {
             currentCalendar.get(Calendar.DAY_OF_MONTH)
         )
 
+        val effectiveStartYear = startYear.coerceAtLeast(2020)
+        val endYear = maxOf(currentYear, effectiveStartYear)
         val statuses = mutableListOf<MonthDueStatus>()
-        if (currentYear < startYear) return emptyList()
 
-        for (year in startYear..currentYear) {
-            val firstMonth = if (year == startYear) {
+        for (year in effectiveStartYear..endYear) {
+            val firstMonth = if (year == effectiveStartYear) {
                 student.admissionMonth.coerceIn(1, 12)
             } else 1
 
@@ -161,7 +162,7 @@ object FeeCalculator {
                 val totalPaid = paidAmounts[key] ?: 0.0
                 val isPaid = totalPaid >= (student.monthlyFee - 0.01)
                 val remainingBase = if (isPaid) 0.0 else maxOf(0.0, student.monthlyFee - totalPaid)
-                val isDue = (year < currentYear || month <= currentMonth) && !isPaid
+                val isDue = (year < currentYear || (year == currentYear && month <= currentMonth)) && !isPaid
 
                 var lateFee = 0.0
 
