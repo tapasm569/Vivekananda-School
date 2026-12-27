@@ -4,9 +4,8 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="4dp"
-    android:layout_marginVertical="4dp"
-    app:cardCornerRadius="12dp"
+    android:layout_marginVertical="3dp"
+    app:cardCornerRadius="10dp"
     app:strokeWidth="1dp"
     app:strokeColor="#CBD5E1"
     app:cardBackgroundColor="@android:color/white">
@@ -15,7 +14,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -28,9 +27,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Subject Name"
+                android:text="Subject"
                 android:textColor="#0F3D6E"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -40,7 +39,7 @@
                 android:background="#DCFCE7"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="2dp"
-                android:text="Grade: --"
+                android:text="0/100 • D"
                 android:textColor="#16A34A"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -49,67 +48,81 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:orientation="horizontal">
 
             <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/tilWritten"
+                android:id="@+id/tilTerm1"
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginEnd="3dp"
-                android:hint="Written">
+                android:hint="1st">
 
                 <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etWritten"
+                    android:id="@+id/etTerm1"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:gravity="center"
                     android:inputType="number"
-                    android:text="0" />
+                    android:textSize="13sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/tilOral"
+                android:id="@+id/tilTerm2"
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginHorizontal="3dp"
-                android:hint="Oral">
+                android:hint="2nd">
 
                 <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etOral"
+                    android:id="@+id/etTerm2"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:gravity="center"
                     android:inputType="number"
-                    android:text="0" />
+                    android:textSize="13sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/tilPractical"
+                android:id="@+id/tilTerm3Written"
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginHorizontal="3dp"
+                android:hint="3rd W">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/etTerm3Written"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:inputType="number"
+                    android:textSize="13sp" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/tilTerm3Oral"
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginStart="3dp"
-                android:hint="Practical">
+                android:hint="3rd O">
 
                 <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etPractical"
+                    android:id="@+id/etTerm3Oral"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:gravity="center"
                     android:inputType="number"
-                    android:text="0" />
+                    android:textSize="13sp" />
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/llCustomMarks"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:layout_marginTop="6dp" />
 
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

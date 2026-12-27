@@ -1095,13 +1095,21 @@ private fun showExamSelection(
                         "Class_Marksheets.pdf"
                     )
 
+                    val examSubjects = dao.getSubjectsForExam(exam.id)
+                    val summariesByStudent = dao.getExamSummariesForExam(
+                        exam.examName, exam.academicYear
+                    ).associateBy { it.studentId }
+
                     ResultPdfGenerator(this@MainActivity)
                         .generateClassReportCards(
                             classStudents,
                             exam.examName,
                             resultsByStudent,
                             file,
-                            componentsByStudent
+                            componentsByStudent,
+                            examSubjects,
+                            summariesByStudent,
+                            exam.academicYear
                         )
 
                     file

@@ -15,7 +15,7 @@
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
             android:background="#0F3D6E"
-            app:title="Set 3-Term Exam &amp; Marksheet"
+            app:title="Set 3-Term Exam"
             app:titleTextColor="@android:color/white"
             app:navigationIcon="@drawable/ic_arrow_back_modern" />
     </com.google.android.material.appbar.AppBarLayout>
@@ -31,13 +31,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="12dp">
 
-            <!-- Card 1: Exam & Session Info -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cardCornerRadius="16dp"
+                app:cardCornerRadius="14dp"
                 app:cardBackgroundColor="@android:color/white"
                 app:strokeWidth="1dp"
                 app:strokeColor="#CBD5E1">
@@ -46,20 +45,20 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="12dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="1. 3-Term Session Exam Details"
+                        android:text="1. Class &amp; Session"
                         android:textColor="#0F3D6E"
-                        android:textSize="15sp"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="8dp"
                         android:orientation="horizontal">
 
                         <com.google.android.material.textfield.TextInputLayout
@@ -83,7 +82,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="0.85"
                             android:layout_marginStart="4dp"
-                            android:hint="Session">
+                            android:hint="Year">
 
                             <AutoCompleteTextView
                                 android:id="@+id/actvAcademicYear"
@@ -93,43 +92,50 @@
                         </com.google.android.material.textfield.TextInputLayout>
                     </LinearLayout>
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:hint="Exam Title (e.g. Annual 3-Term Evaluation 2026)">
+                        android:orientation="horizontal">
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etExamName"
-                            android:layout_width="match_parent"
+                        <com.google.android.material.textfield.TextInputLayout
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:text="Annual 3-Term Evaluation 2026" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_weight="1.35"
+                            android:layout_marginEnd="4dp"
+                            android:hint="Exam Title">
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:hint="Result / Exam Date (YYYY-MM-DD)">
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/etExamName"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textSize="13sp" />
+                        </com.google.android.material.textfield.TextInputLayout>
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etExamDate"
-                            android:layout_width="match_parent"
+                        <com.google.android.material.textfield.TextInputLayout
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:text="2026-12-20" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_weight="0.85"
+                            android:layout_marginStart="4dp"
+                            android:hint="Date">
 
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/etExamDate"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textSize="12sp" />
+                        </com.google.android.material.textfield.TextInputLayout>
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Card 2: 3-Term Subject Template Builder -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                app:cardCornerRadius="16dp"
+                android:layout_marginTop="10dp"
+                app:cardCornerRadius="14dp"
                 app:cardBackgroundColor="@android:color/white"
                 app:strokeWidth="1dp"
                 app:strokeColor="#CBD5E1">
@@ -138,38 +144,38 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="12dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="2. 3-Term Subject Marks Setup"
+                        android:text="2. Quick-Add Suggested Subjects (Tap to Add)"
                         android:textColor="#0F3D6E"
-                        android:textSize="15sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/chipGroupSubjectSuggestions"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Standard: 1st Term (20) + 2nd Term (30) + 3rd Term (40+10=50) = 100. Uncheck any box to show '—' on marksheet."
-                        android:textColor="#475569"
-                        android:textSize="11sp" />
+                        android:layout_marginTop="6dp"
+                        app:chipSpacingHorizontal="6dp"
+                        app:chipSpacingVertical="2dp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="8dp"
                         android:orientation="horizontal">
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnLoadTemplate"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_weight="1.35"
+                            android:layout_height="38dp"
+                            android:layout_weight="1.2"
                             android:layout_marginEnd="6dp"
-                            android:text="Load 11-Subject Card"
+                            android:text="Load All 11"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             app:backgroundTint="#DBEAFE"
@@ -179,23 +185,33 @@
                             android:id="@+id/btnAddSubject"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_weight="0.95"
-                            android:text="+ Add Subject"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:text="+ Custom Subject"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             app:backgroundTint="#FEF3C7"
                             app:cornerRadius="8dp" />
                     </LinearLayout>
 
+                    <com.google.android.material.checkbox.MaterialCheckBox
+                        android:id="@+id/cbSyncToClass"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:checked="true"
+                        android:text="Also save these subjects into selected Class"
+                        android:textColor="#334155"
+                        android:textSize="12sp" />
+
                     <TextView
                         android:id="@+id/tvGrandSummary"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="4dp"
                         android:background="#EFF6FF"
-                        android:padding="10dp"
-                        android:text="Subjects: 11  •  Full Marks: 1000  •  Pass Marks: 400"
+                        android:padding="8dp"
+                        android:text="Subjects: 0  •  Full: 0  •  Pass: 0"
                         android:textColor="#0F3D6E"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -204,29 +220,27 @@
                         android:id="@+id/rvConfiguredSubjects"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="6dp"
                         android:nestedScrollingEnabled="false" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnSaveExamConfig"
                         android:layout_width="match_parent"
-                        android:layout_height="52dp"
-                        android:layout_marginTop="14dp"
-                        android:text="Save 3-Term Exam Setup"
+                        android:layout_height="50dp"
+                        android:layout_marginTop="12dp"
+                        android:text="Save 3-Term Exam"
                         android:textStyle="bold"
                         app:cornerRadius="10dp"
                         app:backgroundTint="#0F3D6E" />
-
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Card 3: Existing Configured Exams -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="14dp"
                 android:layout_marginBottom="6dp"
-                android:text="Active Configured Exams"
+                android:text="Saved Exams"
                 android:textColor="#1E293B"
                 android:textSize="14sp"
                 android:textStyle="bold" />

@@ -10,21 +10,24 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
-import androidx.room.withTransaction
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.room.withTransaction
+import com.vidyamandir.schoolmanager.R
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.ExamDefinition
 import com.vidyamandir.schoolmanager.data.ExamResult
-import com.vidyamandir.schoolmanager.data.ExamResultComponent
 import com.vidyamandir.schoolmanager.data.ExamSubject
 import com.vidyamandir.schoolmanager.data.Student
+import com.vidyamandir.schoolmanager.data.StudentExamSummary
 import com.vidyamandir.schoolmanager.databinding.ActivityResultPublishBinding
 import com.vidyamandir.schoolmanager.databinding.ItemPublishMarkInputBinding
+import com.vidyamandir.schoolmanager.domain.GradeCalculator
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -32,43 +35,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-data class PublishComponentMark(
-    val name: String,
-    val maxMarks: Int,
-    var obtainedMarks: Int = 0,
-    val position: Int = 0
-)
-
 data class PublishSubjectRow(
     val subjectName: String,
     val fullMarks: Int,
-    val hasWritten: Boolean,
-    val maxWritten: Int,
-    var writtenMarks: Int = 0,
-    val hasOral: Boolean,
-    val maxOral: Int,
-    var oralMarks: Int = 0,
-    val hasPractical: Boolean,
-    val maxPractical: Int,
-    var practicalMarks: Int = 0,
-    val customComponents: MutableList<PublishComponentMark> = mutableListOf()
+    val passMarks: Int,
+    val hasTerm1: Boolean,
+    val maxTerm1: Int,
+    var term1Marks: Int = 0,
+    val hasTerm2: Boolean,
+    val maxTerm2: Int,
+    var term2Marks: Int = 0,
+    val hasTerm3Written: Boolean,
+    val maxTerm3Written: Int,
+    var term3WrittenMarks: Int = 0,
+    val hasTerm3Oral: Boolean,
+    val maxTerm3Oral: Int,
+    var term3OralMarks: Int = 0,
+    val term3WrittenLabel: String = "Written",
+    val term3OralLabel: String = "Oral/Pr."
 ) {
-    val totalObtained: Int get() = writtenMarks + oralMarks + practicalMarks + customComponents.sumOf { it.obtainedMarks }
+    val totalObtained: Int
+        get() = (if (hasTerm1) term1Marks else 0) +
+            (if (hasTerm2) term2Marks else 0) +
+            (if (hasTerm3Written) term3WrittenMarks else 0) +
+            (if (hasTerm3Oral) term3OralMarks else 0)
 
     val grade: String
-        get() {
-            val pct = if (fullMarks > 0) (totalObtained.toDouble() / fullMarks * 100) else 0.0
-            return when {
-                pct >= 90 -> "AA"
-                pct >= 80 -> "A+"
-                pct >= 70 -> "A"
-                pct >= 60 -> "B+"
-                pct >= 50 -> "B"
-                pct >= 35 -> "C"
-                pct >= 25 -> "D"
-                else -> "F"
-            }
-        }
+        get() = GradeCalculator.calculate(totalObtained, fullMarks).grade
 }
 
 class ResultPublishActivity : AppCompatActivity() {
@@ -79,12 +72,14 @@ class ResultPublishActivity : AppCompatActivity() {
 
     private var examsList: List<ExamDefinition> = emptyList()
     private var selectedExam: ExamDefinition? = null
+    private var selectedExamSubjects: List<ExamSubject> = emptyList()
     private var classStudents: List<Student> = emptyList()
     private var currentStudentIndex = 0
 
     private val subjectRows = mutableListOf<PublishSubjectRow>()
     private var userRole = "ADMIN"
     private var loggedInTeacherName = "Admin"
+    private var activeTermMode = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,12 +93,24 @@ class ResultPublishActivity : AppCompatActivity() {
         userRole = prefs.getString("session_role", "ADMIN") ?: "ADMIN"
         loggedInTeacherName = prefs.getString("teacher_name", "Admin") ?: "Admin"
 
-        adapter = PublishMarkAdapter(subjectRows)
+        adapter = PublishMarkAdapter(subjectRows, { activeTermMode }) {
+            updateOverallSummary()
+        }
         binding.rvStudentMarks.layoutManager = LinearLayoutManager(this)
         binding.rvStudentMarks.adapter = adapter
 
         loadExams()
         setupListeners()
+    }
+
+    private fun updateOverallSummary() {
+        val totalFull = subjectRows.sumOf { it.fullMarks }
+        val totalObt = subjectRows.sumOf { it.totalObtained }
+        val res = GradeCalculator.calculate(totalObt, totalFull)
+        binding.tvOverallSummary.text = String.format(
+            "Total: %d / %d  •  %.2f%% (Round: %d%%)  •  Grade: %s (%s)",
+            totalObt, totalFull, res.percentage, res.roundedPercentage, res.grade, res.remark
+        )
     }
 
     private fun loadExams() {
@@ -117,7 +124,7 @@ class ResultPublishActivity : AppCompatActivity() {
                     binding.actvExamSelect.setText(examNames[0], false)
                     onExamChosen(examsList[0])
                 } else {
-                    binding.tvTargetClassBanner.text = "No exams configured yet! Go to 'SET EXAMS' first."
+                    binding.tvTargetClassBanner.text = "No exams set yet! Go to 'SET EXAMS' first."
                 }
             }
         }
@@ -125,42 +132,39 @@ class ResultPublishActivity : AppCompatActivity() {
 
     private fun onExamChosen(exam: ExamDefinition) {
         selectedExam = exam
-        binding.tvTargetClassBanner.text = "Target Class: ${exam.targetClass} • Date: ${exam.examDate}"
+        binding.tvTargetClassBanner.text = "Class: ${exam.targetClass} • Session: ${exam.academicYear} • Date: ${exam.examDate}"
 
         lifecycleScope.launch(Dispatchers.IO) {
             val dao = db.schoolDao()
-            val subjects = dao.getSubjectsForExam(exam.id)
-            val componentsBySubject = subjects.associate { subject ->
-                subject.id to dao.getExamSubjectComponents(subject.id)
-            }
+            selectedExamSubjects = dao.getSubjectsForExam(exam.id)
             val allStudents = dao.getAllActiveStudents().first()
-            classStudents = allStudents.filter { it.displayClass.equals(exam.targetClass, ignoreCase = true) }
+            classStudents = allStudents.filter {
+                it.displayClass.equals(exam.targetClass, ignoreCase = true)
+            }.sortedBy { it.rollNo }
 
             withContext(Dispatchers.Main) {
                 subjectRows.clear()
-                subjects.forEach { s ->
+                selectedExamSubjects.forEach { s ->
                     subjectRows.add(
                         PublishSubjectRow(
                             subjectName = s.subjectName,
                             fullMarks = s.fullMarks,
-                            hasWritten = s.hasWritten,
-                            maxWritten = s.maxWritten,
-                            hasOral = s.hasOral,
-                            maxOral = s.maxOral,
-                            hasPractical = s.hasPractical,
-                            maxPractical = s.maxPractical,
-                            customComponents = componentsBySubject[s.id].orEmpty()
-                                .map {
-                                    PublishComponentMark(
-                                        name = it.componentName,
-                                        maxMarks = it.maxMarks,
-                                        position = it.position
-                                    )
-                                }.toMutableList()
+                            passMarks = s.passMarks,
+                            hasTerm1 = s.hasTerm1,
+                            maxTerm1 = s.maxTerm1,
+                            hasTerm2 = s.hasTerm2,
+                            maxTerm2 = s.maxTerm2,
+                            hasTerm3Written = s.hasTerm3Written,
+                            maxTerm3Written = s.maxTerm3Written,
+                            hasTerm3Oral = s.hasTerm3Oral,
+                            maxTerm3Oral = s.maxTerm3Oral,
+                            term3WrittenLabel = s.term3WrittenLabel,
+                            term3OralLabel = s.term3OralLabel
                         )
                     )
                 }
                 adapter.notifyDataSetChanged()
+                updateOverallSummary()
 
                 if (classStudents.isNotEmpty()) {
                     val studentNames = classStudents.map { "${it.fullName} (Roll ${it.rollNo})" }
@@ -169,6 +173,9 @@ class ResultPublishActivity : AppCompatActivity() {
                     binding.actvStudentSelect.setText(studentNames[0], false)
                     currentStudentIndex = 0
                     loadCurrentStudentMarks()
+                } else {
+                    binding.actvStudentSelect.setText("", false)
+                    Toast.makeText(this@ResultPublishActivity, "No active students in ${exam.targetClass}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -176,8 +183,6 @@ class ResultPublishActivity : AppCompatActivity() {
 
     private fun loadCurrentStudentMarks() {
         val exam = selectedExam ?: return
-        if (classStudents.isEmpty()) return
-
         val student = classStudents.getOrNull(currentStudentIndex) ?: return
 
         lifecycleScope.launch(Dispatchers.IO) {
@@ -185,32 +190,24 @@ class ResultPublishActivity : AppCompatActivity() {
 
             subjectRows.forEach { row ->
                 val existing = dao.getExistingExamResult(
-                    student.id,
-                    exam.examName,
-                    exam.academicYear,
-                    row.subjectName
+                    student.id, exam.examName, exam.academicYear, row.subjectName
                 )
-
-                row.writtenMarks = existing?.writtenMarks ?: 0
-                row.oralMarks = existing?.oralMarks ?: 0
-                row.practicalMarks = existing?.practicalMarks ?: 0
-
-                val savedComponents = if (existing != null) {
-                    dao.getExamResultComponents(existing.id)
-                } else {
-                    emptyList()
-                }
-
-                row.customComponents.forEach { component ->
-                    component.obtainedMarks = savedComponents
-                        .firstOrNull {
-                            it.componentName.equals(component.name, ignoreCase = true)
-                        }?.obtainedMarks ?: 0
-                }
+                row.term1Marks = existing?.term1Marks ?: 0
+                row.term2Marks = existing?.term2Marks ?: 0
+                row.term3WrittenMarks = existing?.term3WrittenMarks ?: (existing?.writtenMarks ?: 0)
+                row.term3OralMarks = existing?.term3OralMarks ?: (existing?.oralMarks ?: 0)
             }
+
+            val summary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
 
             withContext(Dispatchers.Main) {
                 adapter.notifyDataSetChanged()
+                updateOverallSummary()
+                binding.etProgress.setText(summary?.progress ?: "")
+                binding.etAttendance.setText(summary?.attendance ?: "Regular")
+                binding.etCharacter.setText(summary?.character ?: "Good")
+                binding.etPosition.setText(summary?.positionInClass ?: "")
+                binding.etRemarks.setText(summary?.remarks ?: "")
             }
         }
     }
@@ -225,15 +222,35 @@ class ResultPublishActivity : AppCompatActivity() {
             loadCurrentStudentMarks()
         }
 
+        binding.chipGroupTermFilter.setOnCheckedStateChangeListener { _, checkedIds ->
+            activeTermMode = when (checkedIds.firstOrNull()) {
+                R.id.chipTerm1 -> 1
+                R.id.chipTerm2 -> 2
+                R.id.chipTerm3 -> 3
+                else -> 0
+            }
+            adapter.notifyDataSetChanged()
+        }
+
+        binding.btnToggleRemarks.setOnClickListener {
+            val show = binding.llRemarksBody.visibility != View.VISIBLE
+            binding.llRemarksBody.visibility = if (show) View.VISIBLE else View.GONE
+            binding.btnToggleRemarks.text = if (show) {
+                "▴ Hide Progress, Attendance, Character & Remarks"
+            } else {
+                "▾ Progress, Attendance, Character & Remarks"
+            }
+        }
+
         binding.btnSaveMarks.setOnClickListener {
-            saveCurrentStudentMarks(onComplete = {
-                val statusMsg = if (userRole == "ADMIN") "Marks Saved & Approved!" else "Marks submitted for Admin verification!"
-                Toast.makeText(this, statusMsg, Toast.LENGTH_SHORT).show()
-            })
+            saveCurrentStudentMarks {
+                val msg = if (userRole == "ADMIN") "Saved & Approved!" else "Submitted for Admin approval!"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
         }
 
         binding.btnSaveAndNext.setOnClickListener {
-            saveCurrentStudentMarks(onComplete = {
+            saveCurrentStudentMarks {
                 if (currentStudentIndex < classStudents.size - 1) {
                     currentStudentIndex++
                     val nextStudent = classStudents[currentStudentIndex]
@@ -241,135 +258,143 @@ class ResultPublishActivity : AppCompatActivity() {
                     loadCurrentStudentMarks()
                     Toast.makeText(this, "Next: ${nextStudent.fullName}", Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(this, "All students of this class completed!", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "All students in this class completed!", Toast.LENGTH_LONG).show()
                 }
-            })
+            }
         }
 
         binding.btnGeneratePdf.setOnClickListener {
-            saveCurrentStudentMarks(onComplete = {
+            saveCurrentStudentMarks {
                 generateAndOpenPdf()
-            })
+            }
         }
     }
 
     private fun saveCurrentStudentMarks(onComplete: () -> Unit) {
         val exam = selectedExam
-        if (exam == null || classStudents.isEmpty()) {
+        val student = classStudents.getOrNull(currentStudentIndex)
+        if (exam == null || student == null) {
             Toast.makeText(this, "No student or exam selected", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val student = classStudents.getOrNull(currentStudentIndex) ?: return
         val status = if (userRole == "ADMIN") "APPROVED" else "PENDING"
+        val progress = binding.etProgress.text?.toString()?.trim().orEmpty()
+        val attendance = binding.etAttendance.text?.toString()?.trim().orEmpty().ifBlank { "Regular" }
+        val character = binding.etCharacter.text?.toString()?.trim().orEmpty().ifBlank { "Good" }
+        val position = binding.etPosition.text?.toString()?.trim().orEmpty()
+        val remarks = binding.etRemarks.text?.toString()?.trim().orEmpty()
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 db.withTransaction {
                     val dao = db.schoolDao()
 
-                    subjectRows
-                        .distinctBy { it.subjectName.trim().lowercase() }
-                        .forEach { row ->
+                    subjectRows.distinctBy { it.subjectName.trim().lowercase() }.forEach { row ->
+                        val subjectName = row.subjectName.trim()
+                        val existing = dao.getExistingExamResult(
+                            student.id, exam.examName, exam.academicYear, subjectName
+                        )
 
-                            val subjectName = row.subjectName.trim()
+                        val t1 = if (row.hasTerm1) row.term1Marks.coerceIn(0, row.maxTerm1) else 0
+                        val t2 = if (row.hasTerm2) row.term2Marks.coerceIn(0, row.maxTerm2) else 0
+                        val t3w = if (row.hasTerm3Written) row.term3WrittenMarks.coerceIn(0, row.maxTerm3Written) else 0
+                        val t3o = if (row.hasTerm3Oral) row.term3OralMarks.coerceIn(0, row.maxTerm3Oral) else 0
+                        val total = t1 + t2 + t3w + t3o
 
-                            val existing = dao.getExistingExamResult(
-                                student.id,
-                                exam.examName,
-                                exam.academicYear,
-                                subjectName
-                            )
+                        val result = ExamResult(
+                            id = existing?.id ?: 0,
+                            studentId = student.id,
+                            examName = exam.examName,
+                            academicYear = exam.academicYear,
+                            subjectName = subjectName,
+                            fullMarks = row.fullMarks,
+                            writtenMarks = t3w,
+                            oralMarks = t3o,
+                            practicalMarks = 0,
+                            grade = GradeCalculator.calculate(total, row.fullMarks).grade,
+                            submittedByTeacher = loggedInTeacherName,
+                            approvalStatus = existing?.approvalStatus ?: status,
+                            passMarks = row.passMarks,
+                            term1Marks = t1,
+                            term2Marks = t2,
+                            term3WrittenMarks = t3w,
+                            term3OralMarks = t3o
+                        )
 
-                            val result = ExamResult(
-                                id = existing?.id ?: 0,
-                                studentId = student.id,
-                                examName = exam.examName,
-                                academicYear = exam.academicYear,
-                                subjectName = subjectName,
-                                fullMarks = row.fullMarks,
-                                writtenMarks = row.writtenMarks,
-                                oralMarks = row.oralMarks,
-                                practicalMarks = row.practicalMarks,
-                                grade = row.grade,
-                                submittedByTeacher = loggedInTeacherName,
-                                approvalStatus = existing?.approvalStatus ?: status
-                            )
+                        if (existing != null) dao.updateExamResult(result)
+                        else dao.insertExamResult(result)
+                    }
 
-                            val resultId = if (existing != null) {
-                                dao.updateExamResult(result)
-                                existing.id
-                            } else {
-                                dao.insertExamResult(result)
-                            }
-
-                            dao.deleteExamResultComponents(resultId)
-
-                            val componentRecords = row.customComponents.map { component ->
-                                ExamResultComponent(
-                                    examResultId = resultId,
-                                    componentName = component.name,
-                                    maxMarks = component.maxMarks,
-                                    obtainedMarks = component.obtainedMarks.coerceIn(
-                                        0, component.maxMarks
-                                    ),
-                                    position = component.position
-                                )
-                            }
-
-                            if (componentRecords.isNotEmpty()) {
-                                dao.insertExamResultComponents(componentRecords)
-                            }
-                        }
+                    val existingSummary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
+                    dao.insertStudentExamSummary(
+                        StudentExamSummary(
+                            id = existingSummary?.id ?: 0,
+                            studentId = student.id,
+                            examName = exam.examName,
+                            academicYear = exam.academicYear,
+                            progress = progress,
+                            attendance = attendance,
+                            character = character,
+                            positionInClass = position,
+                            remarks = remarks
+                        )
+                    )
                 }
 
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        this@ResultPublishActivity,
-                        "All marks saved successfully",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    onComplete()
-                }
+                withContext(Dispatchers.Main) { onComplete() }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        this@ResultPublishActivity,
-                        "Save failed: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(this@ResultPublishActivity, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
     private fun generateAndOpenPdf() {
-        val student = classStudents[currentStudentIndex]
+        val student = classStudents.getOrNull(currentStudentIndex) ?: return
         val exam = selectedExam ?: return
 
         lifecycleScope.launch(Dispatchers.IO) {
             val dao = db.schoolDao()
-            val examResults = dao.getStudentExamResultsForYear(
-                student.id, exam.examName, exam.academicYear
-            )
-            val componentsByResult = examResults.associate { result ->
-                result.id to dao.getExamResultComponents(result.id)
-            }
+            val examResults = dao.getStudentExamResultsForYear(student.id, exam.examName, exam.academicYear)
+            val allExamResults = dao.getResultsForExam(exam.examName, exam.academicYear)
+            val classIds = classStudents.map { it.id }.toSet()
+            val classResults = allExamResults.filter { it.studentId in classIds }
+
+            val highestBySubject = classResults
+                .groupBy { it.subjectName.trim().lowercase() }
+                .mapValues { (_, list) -> list.maxOfOrNull { it.obtainedMarks } ?: 0 }
+
+            val totalsByStudent = classResults
+                .groupBy { it.studentId }
+                .mapValues { (_, list) -> list.sumOf { it.obtainedMarks } }
+            val myTotal = totalsByStudent[student.id] ?: 0
+            val rankNum = if (totalsByStudent.isNotEmpty()) {
+                totalsByStudent.values.count { it > myTotal } + 1
+            } else 0
+
+            val summary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
 
             withContext(Dispatchers.Main) {
                 if (examResults.isEmpty()) {
                     Toast.makeText(this@ResultPublishActivity, "Please save marks first", Toast.LENGTH_SHORT).show()
                     return@withContext
                 }
-
                 try {
                     val pdfDir = File(cacheDir, "report_cards").apply { if (!exists()) mkdirs() }
                     val pdfFile = File(pdfDir, "Report_${student.fullName.replace(" ", "_")}.pdf")
 
-                    val generator = ResultPdfGenerator(this@ResultPublishActivity)
-                    generator.generateReportCard(
-                        student, exam.examName, examResults, pdfFile,
-                        componentsByResult
+                    ResultPdfGenerator(this@ResultPublishActivity).generateReportCard(
+                        student = student,
+                        examName = exam.examName,
+                        results = examResults,
+                        outputFile = pdfFile,
+                        subjects = selectedExamSubjects,
+                        highestBySubject = highestBySubject,
+                        summary = summary,
+                        academicYear = exam.academicYear,
+                        computedPosition = GradeCalculator.formatRank(rankNum)
                     )
 
                     val uri: Uri = FileProvider.getUriForFile(
@@ -389,148 +414,92 @@ class ResultPublishActivity : AppCompatActivity() {
         }
     }
 
-    class PublishMarkAdapter(private val list: List<PublishSubjectRow>) :
-        RecyclerView.Adapter<PublishMarkAdapter.ViewHolder>() {
+    class PublishMarkAdapter(
+        private val list: List<PublishSubjectRow>,
+        private val termModeProvider: () -> Int,
+        private val onMarksChanged: () -> Unit
+    ) : RecyclerView.Adapter<PublishMarkAdapter.ViewHolder>() {
 
-        class ViewHolder(val b: ItemPublishMarkInputBinding) :
-            RecyclerView.ViewHolder(b.root) {
-            var writtenWatcher: TextWatcher? = null
-            var oralWatcher: TextWatcher? = null
-            var practicalWatcher: TextWatcher? = null
+        class ViewHolder(val b: ItemPublishMarkInputBinding) : RecyclerView.ViewHolder(b.root) {
+            val watchers = mutableMapOf<EditText, TextWatcher>()
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val b = ItemPublishMarkInputBinding.inflate(
-                LayoutInflater.from(parent.context), parent, false
-            )
+            val b = ItemPublishMarkInputBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             return ViewHolder(b)
+        }
+
+        private fun bindInput(
+            holder: ViewHolder,
+            editText: EditText,
+            currentVal: Int,
+            maxVal: Int,
+            onUpdate: (Int) -> Unit
+        ) {
+            holder.watchers.remove(editText)?.let { editText.removeTextChangedListener(it) }
+            val text = if (currentVal == 0) "" else currentVal.toString()
+            if (editText.text?.toString() != text) {
+                editText.setText(text)
+            }
+            val watcher = object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    val v = (s?.toString()?.toIntOrNull() ?: 0).coerceIn(0, maxVal)
+                    onUpdate(v)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            }
+            holder.watchers[editText] = watcher
+            editText.addTextChangedListener(watcher)
         }
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
             val item = list[position]
             val b = holder.b
+            val mode = termModeProvider()
 
-            holder.writtenWatcher?.let { b.etWritten.removeTextChangedListener(it) }
-            holder.oralWatcher?.let { b.etOral.removeTextChangedListener(it) }
-            holder.practicalWatcher?.let { b.etPractical.removeTextChangedListener(it) }
+            b.tvSubjectTitle.text = "${item.subjectName} (${item.fullMarks})"
 
-            b.tvSubjectTitle.text = "${item.subjectName} (Full: ${item.fullMarks})"
+            val showT1 = item.hasTerm1 && (mode == 0 || mode == 1)
+            val showT2 = item.hasTerm2 && (mode == 0 || mode == 2)
+            val showT3W = item.hasTerm3Written && (mode == 0 || mode == 3)
+            val showT3O = item.hasTerm3Oral && (mode == 0 || mode == 3)
 
-            b.tilWritten.visibility = if (item.hasWritten) View.VISIBLE else View.GONE
-            b.tilWritten.hint = "Written (/${item.maxWritten})"
+            b.tilTerm1.visibility = if (showT1) View.VISIBLE else View.GONE
+            b.tilTerm1.hint = "1st /${item.maxTerm1}"
 
-            b.tilOral.visibility = if (item.hasOral) View.VISIBLE else View.GONE
-            b.tilOral.hint = "Oral (/${item.maxOral})"
+            b.tilTerm2.visibility = if (showT2) View.VISIBLE else View.GONE
+            b.tilTerm2.hint = "2nd /${item.maxTerm2}"
 
-            b.tilPractical.visibility = if (item.hasPractical) View.VISIBLE else View.GONE
-            b.tilPractical.hint = "Practical (/${item.maxPractical})"
+            b.tilTerm3Written.visibility = if (showT3W) View.VISIBLE else View.GONE
+            val wShort = if (item.term3WrittenLabel.equals("Drill", true)) "Drill" else "3rd W"
+            b.tilTerm3Written.hint = "$wShort /${item.maxTerm3Written}"
 
-            fun updateBadge() {
-                b.tvGradeBadge.text =
-                    "Grade: ${item.grade} (${item.totalObtained}/${item.fullMarks})"
+            b.tilTerm3Oral.visibility = if (showT3O) View.VISIBLE else View.GONE
+            val oShort = if (item.term3OralLabel.equals("W.E.", true)) "W.E." else "3rd O"
+            b.tilTerm3Oral.hint = "$oShort /${item.maxTerm3Oral}"
+
+            fun refreshBadge() {
+                b.tvGradeBadge.text = "${item.totalObtained}/${item.fullMarks} • ${item.grade}"
+                onMarksChanged()
             }
 
-            fun setInput(
-                editText: android.widget.EditText,
-                value: Int
-            ) {
-                val text = value.toString()
-                if (editText.text?.toString() != text) {
-                    editText.setText(text)
-                }
+            bindInput(holder, b.etTerm1, item.term1Marks, item.maxTerm1) {
+                item.term1Marks = it; refreshBadge()
+            }
+            bindInput(holder, b.etTerm2, item.term2Marks, item.maxTerm2) {
+                item.term2Marks = it; refreshBadge()
+            }
+            bindInput(holder, b.etTerm3Written, item.term3WrittenMarks, item.maxTerm3Written) {
+                item.term3WrittenMarks = it; refreshBadge()
+            }
+            bindInput(holder, b.etTerm3Oral, item.term3OralMarks, item.maxTerm3Oral) {
+                item.term3OralMarks = it; refreshBadge()
             }
 
-            setInput(b.etWritten, item.writtenMarks)
-            setInput(b.etOral, item.oralMarks)
-            setInput(b.etPractical, item.practicalMarks)
-
-            holder.writtenWatcher = object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    item.writtenMarks = (s?.toString()?.toIntOrNull() ?: 0)
-                        .coerceIn(0, item.maxWritten)
-                    updateBadge()
-                }
-                override fun afterTextChanged(s: Editable?) {}
-            }
-
-            holder.oralWatcher = object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    item.oralMarks = (s?.toString()?.toIntOrNull() ?: 0)
-                        .coerceIn(0, item.maxOral)
-                    updateBadge()
-                }
-                override fun afterTextChanged(s: Editable?) {}
-            }
-
-            holder.practicalWatcher = object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    item.practicalMarks = (s?.toString()?.toIntOrNull() ?: 0)
-                        .coerceIn(0, item.maxPractical)
-                    updateBadge()
-                }
-                override fun afterTextChanged(s: Editable?) {}
-            }
-
-            b.etWritten.addTextChangedListener(holder.writtenWatcher)
-            b.etOral.addTextChangedListener(holder.oralWatcher)
-            b.etPractical.addTextChangedListener(holder.practicalWatcher)
-
-            b.llCustomMarks.removeAllViews()
-
-            item.customComponents.forEach { component ->
-                val row = android.widget.LinearLayout(b.root.context).apply {
-                    orientation = android.widget.LinearLayout.HORIZONTAL
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    setPadding(0, 4, 0, 4)
-                }
-
-                val label = android.widget.TextView(b.root.context).apply {
-                    text = "${component.name} (/${component.maxMarks})"
-                    textSize = 13f
-                    setTextColor(android.graphics.Color.rgb(15, 61, 110))
-                    layoutParams = android.widget.LinearLayout.LayoutParams(
-                        0,
-                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                        1f
-                    )
-                }
-
-                val input = android.widget.EditText(b.root.context).apply {
-                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                    setSingleLine(true)
-                    textSize = 14f
-                    gravity = android.view.Gravity.CENTER
-                    setText(component.obtainedMarks.toString())
-                    hint = "Marks"
-                    layoutParams = android.widget.LinearLayout.LayoutParams(
-                        (72 * b.root.resources.displayMetrics.density).toInt(),
-                        (48 * b.root.resources.displayMetrics.density).toInt()
-                    )
-                }
-
-                input.addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        component.obtainedMarks =
-                            (s?.toString()?.toIntOrNull() ?: 0)
-                                .coerceIn(0, component.maxMarks)
-                        updateBadge()
-                    }
-                    override fun afterTextChanged(s: Editable?) {}
-                })
-
-                row.addView(label)
-                row.addView(input)
-                b.llCustomMarks.addView(row)
-            }
-
-            updateBadge()
+            b.tvGradeBadge.text = "${item.totalObtained}/${item.fullMarks} • ${item.grade}"
         }
 
         override fun getItemCount() = list.size
     }
-
 }

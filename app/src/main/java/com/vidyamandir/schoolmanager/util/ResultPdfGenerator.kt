@@ -5,9 +5,13 @@ import android.graphics.*
 import android.graphics.pdf.PdfDocument
 import com.vidyamandir.schoolmanager.data.ExamResult
 import com.vidyamandir.schoolmanager.data.ExamResultComponent
+import com.vidyamandir.schoolmanager.data.ExamSubject
 import com.vidyamandir.schoolmanager.data.Student
+import com.vidyamandir.schoolmanager.data.StudentExamSummary
+import com.vidyamandir.schoolmanager.domain.GradeCalculator
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Calendar
 
 class ResultPdfGenerator(private val context: Context) {
 
@@ -19,24 +23,30 @@ class ResultPdfGenerator(private val context: Context) {
         examName: String,
         results: List<ExamResult>,
         outputFile: File,
-        componentsByResult: Map<Long, List<ExamResultComponent>> = emptyMap()
+        componentsByResult: Map<Long, List<ExamResultComponent>> = emptyMap(),
+        subjects: List<ExamSubject> = emptyList(),
+        highestBySubject: Map<String, Int> = emptyMap(),
+        summary: StudentExamSummary? = null,
+        academicYear: Int = results.firstOrNull()?.academicYear ?: Calendar.getInstance().get(Calendar.YEAR),
+        computedPosition: String = ""
     ) {
         val document = PdfDocument()
+        val logoBmp = loadLogoBitmap()
+        try {
+            val page1 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, 1).create())
+            drawPageOne(page1.canvas, student, academicYear, logoBmp)
+            document.finishPage(page1)
 
-        val pageInfo1 = PdfDocument.PageInfo.Builder(a4Width, a4Height, 1).create()
-        val page1 = document.startPage(pageInfo1)
-        drawPageOne(page1.canvas, student, examName)
-        document.finishPage(page1)
+            val page2 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, 2).create())
+            drawPageTwo(page2.canvas, student, results, subjects, highestBySubject, summary, computedPosition)
+            document.finishPage(page2)
 
-        val pageInfo2 = PdfDocument.PageInfo.Builder(a4Width, a4Height, 2).create()
-        val page2 = document.startPage(pageInfo2)
-        drawPageTwo(page2.canvas, student, results, componentsByResult)
-        document.finishPage(page2)
-
-        FileOutputStream(outputFile).use { out ->
-            document.writeTo(out)
+            outputFile.parentFile?.mkdirs()
+            FileOutputStream(outputFile).use { document.writeTo(it) }
+        } finally {
+            logoBmp?.recycle()
+            document.close()
         }
-        document.close()
     }
 
     fun generateClassReportCards(
@@ -44,493 +54,817 @@ class ResultPdfGenerator(private val context: Context) {
         examName: String,
         resultsByStudent: Map<Long, List<ExamResult>>,
         outputFile: File,
-        componentsByStudent: Map<Long, Map<Long, List<ExamResultComponent>>> = emptyMap()
+        componentsByStudent: Map<Long, Map<Long, List<ExamResultComponent>>> = emptyMap(),
+        subjects: List<ExamSubject> = emptyList(),
+        summariesByStudent: Map<Long, StudentExamSummary> = emptyMap(),
+        academicYear: Int = resultsByStudent.values.flatten().firstOrNull()?.academicYear
+            ?: Calendar.getInstance().get(Calendar.YEAR)
     ) {
         val document = PdfDocument()
         var pageNumber = 1
+
+        val allResults = resultsByStudent.values.flatten()
+        val highestBySubject = allResults
+            .groupBy { it.subjectName.trim().lowercase() }
+            .mapValues { (_, list) -> list.maxOfOrNull { it.obtainedMarks } ?: 0 }
+
+        val totalsByStudent = resultsByStudent.mapValues { (_, list) ->
+            list.sumOf { it.obtainedMarks }
+        }
+
+        val logoBmp = loadLogoBitmap()
 
         try {
             for (student in students) {
                 val results = resultsByStudent[student.id].orEmpty()
                 if (results.isEmpty()) continue
 
-                val pageInfo1 = PdfDocument.PageInfo.Builder(
-                    a4Width, a4Height, pageNumber++
-                ).create()
-                val page1 = document.startPage(pageInfo1)
-                drawPageOne(page1.canvas, student, examName)
+                val myTotal = totalsByStudent[student.id] ?: 0
+                val rankNum = totalsByStudent.values.count { it > myTotal } + 1
+                val posText = GradeCalculator.formatRank(rankNum)
+
+                val page1 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, pageNumber++).create())
+                drawPageOne(page1.canvas, student, academicYear, logoBmp)
                 document.finishPage(page1)
 
-                val pageInfo2 = PdfDocument.PageInfo.Builder(
-                    a4Width, a4Height, pageNumber++
-                ).create()
-                val page2 = document.startPage(pageInfo2)
+                val page2 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, pageNumber++).create())
                 drawPageTwo(
-                    page2.canvas, student, results,
-                    componentsByStudent[student.id].orEmpty()
+                    canvas = page2.canvas,
+                    student = student,
+                    results = results,
+                    subjects = subjects,
+                    highestBySubject = highestBySubject,
+                    summary = summariesByStudent[student.id],
+                    computedPosition = posText
                 )
                 document.finishPage(page2)
             }
 
-            require(pageNumber > 1) {
-                "No approved marksheets are available for this class and exam"
-            }
-
+            require(pageNumber > 1) { "No approved marksheets are available for this class and exam" }
             outputFile.parentFile?.mkdirs()
-            FileOutputStream(outputFile).use { output ->
-                document.writeTo(output)
-            }
+            FileOutputStream(outputFile).use { document.writeTo(it) }
         } finally {
+            logoBmp?.recycle()
             document.close()
         }
     }
 
-    private fun drawPageOne(canvas: Canvas, student: Student, examName: String) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val navy = Color.parseColor("#123B65")
-        val gold = Color.parseColor("#D69A28")
-        val pale = Color.parseColor("#F3F7FC")
-        val center = a4Width / 2f
+    private fun loadLogoBitmap(): Bitmap? {
+        val primaryId = context.resources.getIdentifier("school_logo", "drawable", context.packageName)
+        if (primaryId != 0) return BitmapFactory.decodeResource(context.resources, primaryId)
+        val fallbackId = context.resources.getIdentifier("swami_vivekananda", "drawable", context.packageName)
+        return if (fallbackId != 0) BitmapFactory.decodeResource(context.resources, fallbackId) else null
+    }
 
-        val profile = context.getSharedPreferences(
-            "vv_school_profile", Context.MODE_PRIVATE
-        )
-        val schoolName = profile.getString(
-            "school_name", "Vivekananda Vidyamandir"
-        ) ?: "Vivekananda Vidyamandir"
-        val address = profile.getString("address", "") ?: ""
-        val contact = profile.getString("contact_number", "") ?: ""
-        val email = profile.getString("email", "") ?: ""
+    private fun drawPageOne(
+        canvas: Canvas,
+        student: Student,
+        academicYear: Int,
+        logoBitmap: Bitmap?
+    ) {
+        val bgCream = Color.parseColor("#FFF8E1")
+        val panelCream = Color.parseColor("#FFFDF5")
+        val navy = Color.parseColor("#0F3D6E")
+        val maroon = Color.parseColor("#8B1E1E")
+        val gold = Color.parseColor("#D99A26")
+        val goldLight = Color.parseColor("#FCE29A")
+        val borderBrown = Color.parseColor("#8C5A2B")
+        val ink = Color.parseColor("#1E293B")
 
-        // Main page background and border
-        canvas.drawColor(Color.WHITE)
-        p.color = navy
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 2.5f
-        canvas.drawRect(22f, 22f, (a4Width - 22).toFloat(), (a4Height - 22).toFloat(), p)
+        canvas.drawColor(bgCream)
 
-        // School and student details header
-        p.style = Paint.Style.FILL
-        p.color = navy
-        p.textAlign = Paint.Align.CENTER
-        p.textSize = 23f
-        p.isFakeBoldText = true
-        canvas.drawText(schoolName.uppercase().take(42), center, 55f, p)
-
-        p.textSize = 10f
-        p.isFakeBoldText = false
-        p.color = Color.DKGRAY
-        if (address.isNotBlank()) {
-            canvas.drawText(address.take(90), center, 74f, p)
-        }
-        val contactLine = listOf(
-            if (contact.isNotBlank()) "Phone: $contact" else "",
-            if (email.isNotBlank()) "Email: $email" else ""
-        ).filter { it.isNotBlank() }.joinToString("   |   ")
-        if (contactLine.isNotBlank()) {
-            canvas.drawText(contactLine.take(100), center, 91f, p)
-        }
-
-        p.color = gold
-        p.textSize = 15f
-        p.isFakeBoldText = true
-        canvas.drawText(examName.uppercase().take(45), center, 116f, p)
-
-        // Swami Vivekananda Portrait
-        val imageId = context.resources.getIdentifier(
-            "swami_vivekananda", "drawable", context.packageName
-        )
-        val portrait = if (imageId != 0) {
-            BitmapFactory.decodeResource(context.resources, imageId)
-        } else null
-
-        if (portrait != null) {
-            drawCircularPortrait(canvas, portrait, center, 190f, 57f, gold)
-        } else {
-            p.color = pale
-            canvas.drawCircle(center, 190f, 57f, p)
-            p.color = navy
-            p.textSize = 9f
-            canvas.drawText("SWAMI VIVEKANANDA", center, 193f, p)
-        }
-
-        p.color = navy
-        p.textSize = 10f
-        p.isFakeBoldText = true
-        canvas.drawText("STUDENT INFORMATION", center, 268f, p)
-
-        p.color = pale
-        canvas.drawRoundRect(42f, 280f, (a4Width - 42).toFloat(), 380f, 10f, 10f, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 1f
-        p.color = Color.parseColor("#C8D6E5")
-        canvas.drawRoundRect(42f, 280f, (a4Width - 42).toFloat(), 380f, 10f, 10f, p)
-
-        // Labels
-        p.style = Paint.Style.FILL
-        p.textAlign = Paint.Align.LEFT
-        p.color = navy
-        p.textSize = 11f
-        p.isFakeBoldText = true
-        canvas.drawText("Student Name", 58f, 305f, p)
-        canvas.drawText("Admission No.", 58f, 342f, p)
-        canvas.drawText("Class", 315f, 342f, p)
-        canvas.drawText("Roll Number", 435f, 342f, p)
-
-        // Values (Class and Roll Number on the same line)
-        p.color = Color.BLACK
-        p.textSize = 11f
-        p.isFakeBoldText = false
-        canvas.drawText(student.fullName.take(34), 58f, 322f, p)
-        canvas.drawText(student.admissionNo.take(22), 58f, 360f, p)
-        canvas.drawText(student.displayClass.take(15), 315f, 360f, p)
-        canvas.drawText(student.rollNo.toString(), 435f, 360f, p)
-
-        // Fold guide line
-        p.color = gold
-        p.strokeWidth = 1.5f
-        p.pathEffect = DashPathEffect(floatArrayOf(7f, 5f), 0f)
-        canvas.drawLine(30f, 400f, (a4Width - 30).toFloat(), 400f, p)
-        p.pathEffect = null
-        p.textAlign = Paint.Align.CENTER
-        p.textSize = 8f
-        p.isFakeBoldText = true
-        canvas.drawText("FOLD HERE", center, 395f, p)
-
-        // Rotate 180 degrees: inverted horizontal fold panel
-        // Centered inside lower half (Y = 405 to 815 -> center Y = 608f)
+        // Rotate 90 deg CCW so landscape booklet spread sits vertically for horizontal A4 fold:
+        // Logical width = 842 (left panel 0..421 = Back Cover, right panel 421..842 = Front Cover)
+        // Logical height = 595
         canvas.save()
-        canvas.translate(center, 608f)
-        canvas.rotate(180f)
-        canvas.translate(-255f, -185f)
-        drawGradingGuide(canvas, navy, gold, pale)
+        canvas.translate(0f, a4Height.toFloat())
+        canvas.rotate(-90f)
+
+        val spreadW = a4Height.toFloat() // 842f
+        val spreadH = a4Width.toFloat()  // 595f
+        val midX = spreadW / 2f          // 421f
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+        // Center Fold Line (becomes horizontal fold line across middle of A4)
+        strokePaint.color = borderBrown
+        strokePaint.strokeWidth = 1.2f
+        strokePaint.pathEffect = DashPathEffect(floatArrayOf(6f, 5f), 0f)
+        canvas.drawLine(midX, 16f, midX, spreadH - 16f, strokePaint)
+        strokePaint.pathEffect = null
+
+        fillPaint.color = bgCream
+        canvas.drawRect(midX - 10f, spreadH / 2f - 34f, midX + 10f, spreadH / 2f + 34f, fillPaint)
+        canvas.save()
+        canvas.rotate(90f, midX, spreadH / 2f)
+        textPaint.color = borderBrown
+        textPaint.textSize = 8f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("FOLD HERE", midX, spreadH / 2f + 3f, textPaint)
         canvas.restore()
 
-        portrait?.recycle()
-    }
+        fun drawDecorativePanelFrame(left: Float, top: Float, right: Float, bottom: Float) {
+            fillPaint.color = panelCream
+            canvas.drawRect(left, top, right, bottom, fillPaint)
 
-    private fun drawCircularPortrait(
-        canvas: Canvas,
-        bitmap: Bitmap,
-        cx: Float,
-        cy: Float,
-        radius: Float,
-        ringColor: Int
-    ) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val path = Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) }
-        val save = canvas.save()
-        canvas.clipPath(path)
+            strokePaint.color = navy
+            strokePaint.strokeWidth = 2.6f
+            canvas.drawRect(left, top, right, bottom, strokePaint)
 
-        val side = minOf(bitmap.width, bitmap.height)
-        val left = (bitmap.width - side) / 2
-        val top = (bitmap.height - side) / 2
-        val src = Rect(left, top, left + side, top + side)
-        val dst = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
-        canvas.drawBitmap(bitmap, src, dst, paint)
-        canvas.restoreToCount(save)
+            strokePaint.color = gold
+            strokePaint.strokeWidth = 1.2f
+            canvas.drawRect(left + 6f, top + 6f, right - 6f, bottom - 6f, strokePaint)
 
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f
-        paint.color = ringColor
-        canvas.drawCircle(cx, cy, radius + 2f, paint)
-    }
-
-    private fun drawGradingGuide(
-        canvas: Canvas,
-        navy: Int,
-        gold: Int,
-        pale: Int
-    ) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val boxWidth = 510f
-        val boxHeight = 370f
-        val cx = boxWidth / 2f
-
-        p.color = Color.WHITE
-        canvas.drawRect(0f, 0f, boxWidth, boxHeight, p)
-
-        // Outer box border
-        p.color = navy
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 1.8f
-        canvas.drawRect(6f, 6f, boxWidth - 6f, boxHeight - 6f, p)
-
-        // Inner frame
-        p.color = Color.parseColor("#CBD5E1")
-        p.strokeWidth = 0.8f
-        canvas.drawRect(10f, 10f, boxWidth - 10f, boxHeight - 10f, p)
-
-        // Full-width Header
-        p.style = Paint.Style.FILL
-        p.textAlign = Paint.Align.CENTER
-        p.textSize = 14f
-        p.isFakeBoldText = true
-        p.color = navy
-        canvas.drawText("GRADING & RESULT GUIDE", cx, 26f, p)
-
-        p.textSize = 10f
-        p.color = gold
-        canvas.drawText("VIVEKANANDA VIDYAMANDIR", cx, 44f, p)
-
-        // Top divider
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 0.8f
-        p.color = Color.parseColor("#E2E8F0")
-        canvas.drawLine(30f, 56f, boxWidth - 30f, 56f, p)
-        p.style = Paint.Style.FILL
-
-        // LEFT COLUMN: Overall Grade Scale Table (X: 25 to 245)
-        p.textAlign = Paint.Align.CENTER
-        p.textSize = 10.5f
-        p.color = navy
-        p.isFakeBoldText = true
-        canvas.drawText("OVERALL GRADE SCALE", 135f, 75f, p)
-
-        val rows = listOf(
-            "90% and above" to "AA",
-            "80% - 89.99%" to "A+",
-            "70% - 79.99%" to "A",
-            "60% - 69.99%" to "B+",
-            "50% - 59.99%" to "B",
-            "35% - 49.99%" to "C",
-            "25% - 34.99%" to "D",
-            "Below 25%" to "F"
-        )
-
-        var gy = 96f
-        p.textAlign = Paint.Align.LEFT
-        p.textSize = 9f
-        p.isFakeBoldText = false
-
-        for ((range, grade) in rows) {
-            p.color = pale
-            canvas.drawRoundRect(25f, gy - 9f, 245f, gy + 7f, 4f, 4f, p)
-            p.color = navy
-            canvas.drawText(range, 35f, gy, p)
-            p.isFakeBoldText = true
-            canvas.drawText(grade, 222f, gy, p)
-            p.isFakeBoldText = false
-            gy += 18f
+            // Corner squares
+            val c = 10f
+            fillPaint.color = gold
+            canvas.drawRect(left + 3f, top + 3f, left + 3f + c, top + 3f + c, fillPaint)
+            canvas.drawRect(right - 3f - c, top + 3f, right - 3f, top + 3f + c, fillPaint)
+            canvas.drawRect(left + 3f, bottom - 3f - c, left + 3f + c, bottom - 3f, fillPaint)
+            canvas.drawRect(right - 3f - c, bottom - 3f - c, right - 3f, bottom - 3f, fillPaint)
         }
 
-        // Vertical Divider between columns
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 0.8f
-        p.color = Color.parseColor("#E2E8F0")
-        canvas.drawLine(258f, 68f, 258f, 345f, p)
-        p.style = Paint.Style.FILL
+        // ==================== LEFT PANEL: BACK COVER (GRADATION & REMARKS) ====================
+        val lLeft = 18f
+        val lRight = midX - 16f
+        val pTop = 18f
+        val pBottom = spreadH - 18f
+        val lCx = (lLeft + lRight) / 2f
 
-        // RIGHT COLUMN: Rules & Guidelines (Centered around rcx = 384f)
-        val rcx = 384f
+        drawDecorativePanelFrame(lLeft, pTop, lRight, pBottom)
 
-        // 1. Percentage
-        p.textAlign = Paint.Align.CENTER
-        p.color = navy
-        p.textSize = 10f
-        p.isFakeBoldText = true
-        canvas.drawText("HOW PERCENTAGE IS CALCULATED", rcx, 78f, p)
+        val tblLeft = lLeft + 18f
+        val tblRight = lRight - 18f
+        val tblW = tblRight - tblLeft
+        val col1X = tblLeft + tblW * 0.30f
+        val col2X = tblLeft + tblW * 0.50f
 
-        p.textSize = 8.5f
-        p.isFakeBoldText = false
-        p.color = Color.parseColor("#334155")
-        canvas.drawText("(Total Marks Obtained /", rcx, 96f, p)
-        canvas.drawText("Total Maximum Marks) x 100", rcx, 110f, p)
+        var y = pTop + 26f
+        // Banner: GRADATION & REMARKS
+        fillPaint.color = gold
+        canvas.drawRect(tblLeft, y, tblRight, y + 26f, fillPaint)
+        textPaint.color = maroon
+        textPaint.textSize = 13f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("GRADATION & REMARKS", lCx, y + 17.5f, textPaint)
 
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 0.8f
-        p.color = Color.parseColor("#E2E8F0")
-        canvas.drawLine(280f, 126f, 488f, 126f, p)
-        p.style = Paint.Style.FILL
+        // Subheader
+        val subTop = y + 26f
+        fillPaint.color = goldLight
+        canvas.drawRect(tblLeft, subTop, tblRight, subTop + 22f, fillPaint)
+        textPaint.color = maroon
+        textPaint.textSize = 9.5f
+        textPaint.isFakeBoldText = true
+        canvas.drawText("Mark Range %", (tblLeft + col1X) / 2f, subTop + 14.5f, textPaint)
+        canvas.drawText("Grade", (col1X + col2X) / 2f, subTop + 14.5f, textPaint)
+        canvas.drawText("Remark", (col2X + tblRight) / 2f, subTop + 14.5f, textPaint)
 
-        // 2. Passing Rule
-        p.color = navy
-        p.textSize = 10f
-        p.isFakeBoldText = true
-        canvas.drawText("PASSING RULE", rcx, 144f, p)
+        val gradeRows = listOf(
+            Triple("90 - 100", "AA", "Extraordinary/Outstanding"),
+            Triple("80 - 89", "A+", "Excellent"),
+            Triple("60 - 79", "A", "Very Good"),
+            Triple("45 - 59", "B+", "Good"),
+            Triple("35 - 44", "B", "Satisfactory"),
+            Triple("25 - 34", "C", "Marginal"),
+            Triple("00 - 24", "D", "Very Weak")
+        )
 
-        p.textSize = 8.5f
-        p.isFakeBoldText = false
-        p.color = Color.parseColor("#334155")
-        canvas.drawText("A student must score at least", rcx, 162f, p)
-        canvas.drawText("35% in every subject.", rcx, 176f, p)
+        var rowY = subTop + 22f
+        val rowH = 22f
+        strokePaint.color = maroon
+        strokePaint.strokeWidth = 0.9f
 
-        p.color = Color.parseColor("#DC2626")
-        p.isFakeBoldText = true
-        canvas.drawText("Overall result is FAILED if any", rcx, 194f, p)
-        canvas.drawText("subject is below 35%.", rcx, 208f, p)
+        for ((range, grade, remark) in gradeRows) {
+            textPaint.color = ink
+            textPaint.textSize = 9.5f
+            textPaint.isFakeBoldText = false
+            textPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(range, (tblLeft + col1X) / 2f, rowY + 15f, textPaint)
+            textPaint.isFakeBoldText = true
+            canvas.drawText(grade, (col1X + col2X) / 2f, rowY + 15f, textPaint)
+            textPaint.isFakeBoldText = false
+            canvas.drawText(remark, (col2X + tblRight) / 2f, rowY + 15f, textPaint)
+            canvas.drawLine(tblLeft, rowY + rowH, tblRight, rowY + rowH, strokePaint)
+            rowY += rowH
+        }
 
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 0.8f
-        p.color = Color.parseColor("#E2E8F0")
-        canvas.drawLine(280f, 226f, 488f, 226f, p)
-        p.style = Paint.Style.FILL
+        // Table outer borders & vertical lines
+        canvas.drawRect(tblLeft, y, tblRight, rowY, strokePaint)
+        canvas.drawLine(tblLeft, subTop, tblRight, subTop, strokePaint)
+        canvas.drawLine(tblLeft, subTop + 22f, tblRight, subTop + 22f, strokePaint)
+        canvas.drawLine(col1X, subTop, col1X, rowY, strokePaint)
+        canvas.drawLine(col2X, subTop, col2X, rowY, strokePaint)
 
-        // 3. Guidelines
-        p.textSize = 10f
-        p.isFakeBoldText = true
-        p.color = gold
-        canvas.drawText("IMPORTANT GUIDELINES", rcx, 246f, p)
+        // Quote & Suggestions
+        var sy = rowY + 24f
+        textPaint.color = maroon
+        textPaint.textSize = 11f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSkewX = -0.18f
+        canvas.drawText("\"Strength is life weakness is death\"", lCx, sy, textPaint)
+        textPaint.textSkewX = 0f
 
-        p.textSize = 8f
-        p.isFakeBoldText = false
-        p.color = Color.DKGRAY
-        canvas.drawText("Please check all details and marks carefully.", rcx, 266f, p)
-        canvas.drawText("Contact school for any correction or query.", rcx, 282f, p)
+        sy += 20f
+        textPaint.color = maroon
+        textPaint.textSize = 10.5f
+        textPaint.isFakeBoldText = true
+        canvas.drawText("SUGGESTIONS TO THE PARENTS :", lCx, sy, textPaint)
+
+        val suggestions = listOf(
+            "1. The object of the Progress Report is to keep the parents in touch with the student's progress.",
+            "2. Parents or Guardians are requested to go through & sign the Progress Report.",
+            "3. The Progress Report should be returned to School within three days from the date of issue without fail.",
+            "4. Rs. 50/- have to be paid for loss of this Progress Report.",
+            "5. No Pupil shall be eligible for promotion unless he/she attends at least 75% of the total number of working days of school in the whole year."
+        )
+
+        sy += 18f
+        textPaint.color = ink
+        textPaint.textSize = 8.6f
+        textPaint.isFakeBoldText = false
+        textPaint.textAlign = Paint.Align.LEFT
+        val maxTextW = tblW - 4f
+
+        for (line in suggestions) {
+            sy = drawWrappedText(canvas, line, tblLeft + 2f, sy, maxTextW, 11.5f, textPaint)
+            sy += 5f
+        }
+
+        // Principal signature at bottom-right of left panel
+        val prinY = pBottom - 34f
+        strokePaint.color = ink
+        strokePaint.strokeWidth = 1f
+        canvas.drawLine(tblRight - 105f, prinY, tblRight - 8f, prinY, strokePaint)
+        textPaint.color = ink
+        textPaint.textSize = 9.5f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("PRINCIPAL", tblRight - 56f, prinY + 13f, textPaint)
+
+        // ==================== RIGHT PANEL: FRONT COVER ====================
+        val rLeft = midX + 16f
+        val rRight = spreadW - 18f
+        val rCx = (rLeft + rRight) / 2f
+
+        drawDecorativePanelFrame(rLeft, pTop, rRight, pBottom)
+
+        // School Title
+        textPaint.color = maroon
+        textPaint.textSize = 20.5f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("VIVEKANANDA VIDYAMANDIR", rCx, pTop + 44f, textPaint)
+
+        // Accent rule under title
+        strokePaint.color = gold
+        strokePaint.strokeWidth = 1.4f
+        canvas.drawLine(rLeft + 34f, pTop + 53f, rRight - 34f, pTop + 53f, strokePaint)
+
+        // U-DISE (Left), Official School Logo (Center), Regd. No. (Right)
+        val metaY = pTop + 106f
+        textPaint.color = ink
+        textPaint.textSize = 9.2f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("U-DISE -", rLeft + 62f, metaY, textPaint)
+        canvas.drawText("19020311101", rLeft + 62f, metaY + 13f, textPaint)
+
+        canvas.drawText("Regd. No. -", rRight - 64f, metaY, textPaint)
+        textPaint.textSize = 8.4f
+        canvas.drawText("IV-0702-00030/2026", rRight - 64f, metaY + 13f, textPaint)
+
+        // Draw Official School Logo centered cleanly (preserving exact aspect ratio)
+        val logoTop = pTop + 62f
+        val logoMaxW = 148f
+        val logoMaxH = 128f
+        if (logoBitmap != null) {
+            val scale = minOf(logoMaxW / logoBitmap.width.toFloat(), logoMaxH / logoBitmap.height.toFloat())
+            val dw = logoBitmap.width * scale
+            val dh = logoBitmap.height * scale
+            val dst = RectF(
+                rCx - dw / 2f,
+                logoTop + (logoMaxH - dh) / 2f,
+                rCx + dw / 2f,
+                logoTop + (logoMaxH + dh) / 2f
+            )
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(logoBitmap, null, dst, bmpPaint)
+        } else {
+            strokePaint.color = maroon
+            strokePaint.strokeWidth = 2f
+            canvas.drawCircle(rCx, logoTop + logoMaxH / 2f, 48f, strokePaint)
+            textPaint.color = maroon
+            textPaint.textSize = 10f
+            textPaint.isFakeBoldText = true
+            canvas.drawText("VIVEKANANDA", rCx, logoTop + logoMaxH / 2f - 4f, textPaint)
+            canvas.drawText("VIDYAMANDIR", rCx, logoTop + logoMaxH / 2f + 10f, textPaint)
+        }
+
+        // Address & ESTD Pill
+        var fy = logoTop + logoMaxH + 22f
+        textPaint.color = ink
+        textPaint.textSize = 10.5f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("NETAJEE PARA, WARD NO-03", rCx, fy, textPaint)
+        fy += 15f
+        canvas.drawText("DHUPGURI : JALPAIGURI", rCx, fy, textPaint)
+
+        fy += 12f
+        val pillW = 106f
+        val pillH = 20f
+        fillPaint.color = navy
+        canvas.drawRoundRect(rCx - pillW / 2f, fy, rCx + pillW / 2f, fy + pillH, 10f, 10f, fillPaint)
+        textPaint.color = Color.WHITE
+        textPaint.textSize = 10f
+        textPaint.isFakeBoldText = true
+        canvas.drawText("ESTD.- 1994", rCx, fy + 13.5f, textPaint)
+
+        // REPORT CARD Ribbon Banner
+        fy += 46f
+        val ribW = 216f
+        val ribH = 34f
+        val ribLeft = rCx - ribW / 2f
+        val ribRight = rCx + ribW / 2f
+
+        // Ribbon tails
+        val leftTail = Path().apply {
+            moveTo(ribLeft - 18f, fy + 5f)
+            lineTo(ribLeft + 6f, fy + 5f)
+            lineTo(ribLeft + 6f, fy + ribH + 5f)
+            lineTo(ribLeft - 18f, fy + ribH + 5f)
+            lineTo(ribLeft - 9f, fy + ribH / 2f + 5f)
+            close()
+        }
+        val rightTail = Path().apply {
+            moveTo(ribRight + 18f, fy + 5f)
+            lineTo(ribRight - 6f, fy + 5f)
+            lineTo(ribRight - 6f, fy + ribH + 5f)
+            lineTo(ribRight + 18f, fy + ribH + 5f)
+            lineTo(ribRight + 9f, fy + ribH / 2f + 5f)
+            close()
+        }
+        fillPaint.color = gold
+        canvas.drawPath(leftTail, fillPaint)
+        canvas.drawPath(rightTail, fillPaint)
+        strokePaint.color = maroon
+        strokePaint.strokeWidth = 1.2f
+        canvas.drawPath(leftTail, strokePaint)
+        canvas.drawPath(rightTail, strokePaint)
+
+        fillPaint.color = goldLight
+        canvas.drawRect(ribLeft, fy, ribRight, fy + ribH, fillPaint)
+        strokePaint.color = maroon
+        strokePaint.strokeWidth = 1.5f
+        canvas.drawRect(ribLeft, fy, ribRight, fy + ribH, strokePaint)
+
+        textPaint.color = maroon
+        textPaint.textSize = 18f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("REPORT CARD", rCx, fy + 23.5f, textPaint)
+
+        // SESSION - <Year>
+        fy += ribH + 22f
+        textPaint.color = maroon
+        textPaint.textSize = 13.5f
+        textPaint.isFakeBoldText = true
+        canvas.drawText("SESSION - $academicYear", rCx, fy, textPaint)
+
+        // Student Details Box
+        val boxLeft = rLeft + 22f
+        val boxRight = rRight - 22f
+        val boxTop = fy + 16f
+        val boxBottom = pBottom - 26f
+
+        fillPaint.color = Color.parseColor("#FFFDF2")
+        canvas.drawRoundRect(boxLeft, boxTop, boxRight, boxBottom, 12f, 12f, fillPaint)
+        strokePaint.color = maroon
+        strokePaint.strokeWidth = 1.4f
+        canvas.drawRoundRect(boxLeft, boxTop, boxRight, boxBottom, 12f, 12f, strokePaint)
+
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f
+            pathEffect = DashPathEffect(floatArrayOf(2f, 2f), 0f)
+        }
+
+        val bLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            textSize = 11.5f
+            isFakeBoldText = true
+            textAlign = Paint.Align.LEFT
+        }
+        val bValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navy
+            textSize = 12f
+            isFakeBoldText = true
+            textAlign = Paint.Align.LEFT
+        }
+
+        val bx1 = boxLeft + 16f
+        val bxMid = boxLeft + (boxRight - boxLeft) * 0.56f
+        val bxEnd = boxRight - 16f
+        val stepY = (boxBottom - boxTop) / 3.4f
+
+        val y1 = boxTop + stepY * 1.0f
+        canvas.drawText("Name :", bx1, y1, bLabelPaint)
+        canvas.drawLine(bx1 + 46f, y1 + 2f, bxEnd, y1 + 2f, dotPaint)
+        canvas.drawText(student.fullName.uppercase().take(30), bx1 + 52f, y1 - 1f, bValPaint)
+
+        val y2 = boxTop + stepY * 2.0f
+        canvas.drawText("Class :", bx1, y2, bLabelPaint)
+        canvas.drawLine(bx1 + 44f, y2 + 2f, bxMid - 10f, y2 + 2f, dotPaint)
+        canvas.drawText(student.className.take(15), bx1 + 50f, y2 - 1f, bValPaint)
+
+        canvas.drawText("Roll No. :", bxMid, y2, bLabelPaint)
+        canvas.drawLine(bxMid + 54f, y2 + 2f, bxEnd, y2 + 2f, dotPaint)
+        canvas.drawText(student.rollNo.toString(), bxMid + 60f, y2 - 1f, bValPaint)
+
+        val y3 = boxTop + stepY * 3.0f
+        canvas.drawText("Section :", bx1, y3, bLabelPaint)
+        canvas.drawLine(bx1 + 54f, y3 + 2f, bxMid - 10f, y3 + 2f, dotPaint)
+        canvas.drawText(student.section.ifBlank { "-" }.take(10), bx1 + 60f, y3 - 1f, bValPaint)
+
+        canvas.drawText("Year :", bxMid, y3, bLabelPaint)
+        canvas.drawLine(bxMid + 38f, y3 + 2f, bxEnd, y3 + 2f, dotPaint)
+        canvas.drawText(academicYear.toString(), bxMid + 44f, y3 - 1f, bValPaint)
+
+        canvas.restore()
+    }
+
+    private fun drawWrappedText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        startY: Float,
+        maxWidth: Float,
+        lineHeight: Float,
+        paint: Paint
+    ): Float {
+        val words = text.split(" ")
+        var line = ""
+        var y = startY
+        for (word in words) {
+            val test = if (line.isEmpty()) word else "$line $word"
+            if (paint.measureText(test) <= maxWidth) {
+                line = test
+            } else {
+                canvas.drawText(line, x, y, paint)
+                y += lineHeight
+                line = word
+            }
+        }
+        if (line.isNotEmpty()) {
+            canvas.drawText(line, x, y, paint)
+            y += lineHeight
+        }
+        return y
     }
 
     private fun drawPageTwo(
         canvas: Canvas,
         student: Student,
         results: List<ExamResult>,
-        componentsByResult: Map<Long, List<ExamResultComponent>> = emptyMap()
+        subjects: List<ExamSubject>,
+        highestBySubject: Map<String, Int>,
+        summary: StudentExamSummary?,
+        computedPosition: String
     ) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val tableLeft = 40f
-        val tableRight = (a4Width - 40).toFloat()
+        canvas.drawColor(Color.WHITE)
 
-        paint.color = Color.parseColor("#0F3D6E")
-        paint.textSize = 18f
-        paint.isFakeBoldText = true
-        paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("ACADEMIC PROGRESS STATEMENT", a4Width / 2f, 55f, paint)
+        val borderRed = Color.parseColor("#C81E1E")
+        val headerTint = Color.parseColor("#E8F1F8")
+        val navyText = Color.parseColor("#0F2942")
+        val inkText = Color.parseColor("#1E293B")
 
-        // Header info box
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1f
-        paint.color = Color.parseColor("#CBD5E1")
-        canvas.drawRect(tableLeft, 75f, tableRight, 115f, paint)
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderRed
+            style = Paint.Style.STROKE
+            strokeWidth = 1.1f
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyText
+            style = Paint.Style.FILL
+        }
 
-        paint.style = Paint.Style.FILL
-        paint.textSize = 10f
-        paint.textAlign = Paint.Align.LEFT
-        paint.color = Color.BLACK
-        paint.isFakeBoldText = false
-        canvas.drawText("Student: ${student.fullName}", tableLeft + 10f, 98f, paint)
-        canvas.drawText("Class: ${student.displayClass}", 250f, 98f, paint)
-        canvas.drawText("Roll: ${student.rollNo}", 440f, 98f, paint)
+        val xSub = 24f
+        val xFull = 142f
+        val xPass = 180f
+        val xT1 = 218f
+        val xT2 = 262f
+        val xT3W = 306f
+        val xT3O = 350f
+        val xT3Tot = 394f
+        val xTotal = 438f
+        val xHigh = 483f
+        val xGrade = 531f
+        val xEnd = 571f
 
-        // Table Header
-        var currentY = 135f
-        val headerHeight = 26f
-        paint.color = Color.parseColor("#0F3D6E")
-        canvas.drawRect(tableLeft, currentY, tableRight, currentY + headerHeight, paint)
+        val colXs = listOf(xSub, xFull, xPass, xT1, xT2, xT3W, xT3O, xT3Tot, xTotal, xHigh, xGrade, xEnd)
 
-        paint.color = Color.WHITE
-        paint.isFakeBoldText = true
-        paint.textSize = 9.5f
-        val textHeaderY = currentY + 17f
-        canvas.drawText("Subject Name", tableLeft + 10f, textHeaderY, paint)
-        canvas.drawText("Full", 220f, textHeaderY, paint)
-        canvas.drawText("Written", 270f, textHeaderY, paint)
-        canvas.drawText("Oral", 325f, textHeaderY, paint)
-        canvas.drawText("Practical", 380f, textHeaderY, paint)
-        canvas.drawText("Obtained", 445f, textHeaderY, paint)
-        canvas.drawText("Grade", 505f, textHeaderY, paint)
+        textPaint.color = navyText
+        textPaint.textSize = 10f
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("Name: ${student.fullName.uppercase().take(34)}", xSub, 44f, textPaint)
+        textPaint.textAlign = Paint.Align.RIGHT
+        canvas.drawText("Class: ${student.displayClass}   |   Roll: ${student.rollNo}", xEnd, 44f, textPaint)
 
-        paint.color = Color.BLACK
-        paint.isFakeBoldText = false
+        val tableTop = 58f
+        val headerH = 56f
+        val midHeaderY = tableTop + 28f
+
+        fillPaint.color = headerTint
+        canvas.drawRect(xSub, tableTop, xEnd, tableTop + headerH, fillPaint)
+
+        textPaint.color = navyText
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+
+        fun drawTwoLineCenter(l1: String, l2: String, x1: Float, x2: Float, yTop: Float, h: Float, size: Float) {
+            textPaint.textSize = size
+            val cx = (x1 + x2) / 2f
+            if (l2.isBlank()) {
+                canvas.drawText(l1, cx, yTop + h / 2f + size * 0.35f, textPaint)
+            } else {
+                canvas.drawText(l1, cx, yTop + h * 0.40f, textPaint)
+                canvas.drawText(l2, cx, yTop + h * 0.72f, textPaint)
+            }
+        }
+
+        drawTwoLineCenter("SUBJECT", "", xSub, xFull, tableTop, headerH, 9.5f)
+        drawTwoLineCenter("Full", "Marks", xFull, xPass, tableTop, headerH, 8.5f)
+        drawTwoLineCenter("Pass", "Marks", xPass, xT1, tableTop, headerH, 8.5f)
+        drawTwoLineCenter("1st Term", "(20)", xT1, xT2, tableTop, headerH, 8.2f)
+        drawTwoLineCenter("2nd Term", "(30)", xT2, xT3W, tableTop, headerH, 8.2f)
+
+        drawTwoLineCenter("3rd Term", "(40+10=50)", xT3W, xTotal, tableTop, 28f, 8.2f)
+        drawTwoLineCenter("Written", "", xT3W, xT3O, midHeaderY, 28f, 7.6f)
+        drawTwoLineCenter("Oral/", "Practical", xT3O, xT3Tot, midHeaderY, 28f, 7.2f)
+        drawTwoLineCenter("Total", "", xT3Tot, xTotal, midHeaderY, 28f, 7.6f)
+
+        drawTwoLineCenter("Total", "", xTotal, xHigh, tableTop, headerH, 9f)
+        drawTwoLineCenter("Highest", "Marks", xHigh, xGrade, tableTop, headerH, 8.2f)
+        drawTwoLineCenter("Grade", "", xGrade, xEnd, tableTop, headerH, 9f)
+
+        val subjectMap = subjects.associateBy { it.subjectName.trim().lowercase() }
+        val resultMap = results.associateBy { it.subjectName.trim().lowercase() }
+        val orderedKeys = if (subjects.isNotEmpty()) {
+            subjects.map { it.subjectName.trim().lowercase() } +
+                results.map { it.subjectName.trim().lowercase() }.filter { it !in subjectMap }
+        } else {
+            results.map { it.subjectName.trim().lowercase() }
+        }.distinct()
+
+        val rowCount = orderedKeys.size.coerceAtLeast(1)
+        val rowH = if (rowCount <= 11) 38f else (418f / rowCount).coerceIn(26f, 38f)
+        val totalRowH = 34f
+        val bodyTop = tableTop + headerH
+        val bodyBottom = bodyTop + rowCount * rowH
+        val tableBottom = bodyBottom + totalRowH
+
+        fillPaint.color = Color.parseColor("#F1F7FC")
+        canvas.drawRect(xSub, bodyTop, xT1, tableBottom, fillPaint)
+
+        canvas.save()
+        canvas.clipRect(xSub, bodyTop, xEnd, bodyBottom)
+        canvas.rotate(-42f, (xSub + xEnd) / 2f, (bodyTop + bodyBottom) / 2f)
+        val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(36, 71, 85, 105)
+            textSize = 34f
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("VIVEKANANDA VIDYAMANDIR", (xSub + xEnd) / 2f, (bodyTop + bodyBottom) / 2f + 12f, wmPaint)
+        canvas.restore()
+
+        var curY = bodyTop
         var grandFull = 0
-        var grandObtained = 0
-        var isPassed = true
+        var grandPass = 0
+        var grandT1 = 0
+        var grandT2 = 0
+        var grandT3W = 0
+        var grandT3O = 0
+        var grandT3Tot = 0
+        var grandObt = 0
 
-        val tableTop = currentY
-        currentY += headerHeight
+        for (key in orderedKeys) {
+            val cfg = subjectMap[key]
+            val res = resultMap[key]
 
-        for (res in results) {
-            val components = componentsByResult[res.id].orEmpty()
-            val customObtained = components.sumOf { it.obtainedMarks }
-            val totalObtained = res.obtainedMarks + customObtained
+            val subName = cfg?.subjectName ?: res?.subjectName ?: ""
+            val fullM = cfg?.fullMarks ?: res?.fullMarks ?: 100
+            val passM = cfg?.passMarks ?: res?.passMarks ?: (fullM * 40 / 100)
 
-            grandFull += res.fullMarks
-            grandObtained += totalObtained
-            if (totalObtained < (res.fullMarks * 0.35)) isPassed = false
+            val hasT1 = cfg?.hasTerm1 ?: ((res?.term1Marks ?: 0) > 0)
+            val hasT2 = cfg?.hasTerm2 ?: ((res?.term2Marks ?: 0) > 0)
+            val hasT3W = cfg?.hasTerm3Written ?: true
+            val hasT3O = cfg?.hasTerm3Oral ?: ((res?.term3OralMarks ?: 0) > 0)
 
-            val rowHeight = if (components.isNotEmpty()) 38f else 26f
-            val baseTextY = currentY + 17f
+            val t1 = if (hasT1) (res?.term1Marks ?: 0) else 0
+            val t2 = if (hasT2) (res?.term2Marks ?: 0) else 0
+            val t3w = if (hasT3W) (res?.term3WrittenMarks ?: (res?.writtenMarks ?: 0)) else 0
+            val t3o = if (hasT3O) (res?.term3OralMarks ?: (res?.oralMarks ?: 0)) else 0
+            val t3Tot = t3w + t3o
+            val rowTot = t1 + t2 + t3Tot
+            val rowHigh = maxOf(highestBySubject[key] ?: 0, rowTot)
+            val rowGrade = GradeCalculator.calculate(rowTot, fullM).grade
 
-            paint.color = Color.BLACK
-            paint.textSize = 9.5f
-            canvas.drawText(res.subjectName, tableLeft + 10f, baseTextY, paint)
-            canvas.drawText(res.fullMarks.toString(), 220f, baseTextY, paint)
-            canvas.drawText(res.writtenMarks.toString(), 270f, baseTextY, paint)
-            canvas.drawText(res.oralMarks.toString(), 325f, baseTextY, paint)
-            canvas.drawText(res.practicalMarks.toString(), 380f, baseTextY, paint)
-            canvas.drawText(totalObtained.toString(), 445f, baseTextY, paint)
-            canvas.drawText(res.grade, 505f, baseTextY, paint)
+            grandFull += fullM
+            grandPass += passM
+            grandT1 += t1
+            grandT2 += t2
+            grandT3W += t3w
+            grandT3O += t3o
+            grandT3Tot += t3Tot
+            grandObt += rowTot
 
-            if (components.isNotEmpty()) {
-                val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.DKGRAY
-                    textSize = 7f
-                }
-                val details = components
-                    .sortedBy { it.position }
-                    .joinToString("  |  ") {
-                        "${it.componentName}: ${it.obtainedMarks}/${it.maxMarks}"
-                    }
-                canvas.drawText("Components: $details", tableLeft + 10f, currentY + 30f, detailPaint)
+            val cy = curY + rowH / 2f + 4f
+
+            textPaint.color = navyText
+            textPaint.isFakeBoldText = true
+            textPaint.textAlign = Paint.Align.CENTER
+            if (subName.length > 15 && subName.contains(" ")) {
+                val mid = subName.indexOf(" ", subName.length / 3).takeIf { it > 0 } ?: subName.indexOf(" ")
+                val l1 = subName.substring(0, mid)
+                val l2 = subName.substring(mid + 1)
+                textPaint.textSize = 8.4f
+                canvas.drawText(l1, (xSub + xFull) / 2f, curY + rowH * 0.42f, textPaint)
+                canvas.drawText(l2, (xSub + xFull) / 2f, curY + rowH * 0.72f, textPaint)
+            } else {
+                textPaint.textSize = 9f
+                canvas.drawText(subName.take(18), (xSub + xFull) / 2f, cy, textPaint)
             }
 
-            paint.color = Color.parseColor("#E2E8F0")
-            paint.strokeWidth = 1f
-            paint.style = Paint.Style.STROKE
-            canvas.drawLine(tableLeft, currentY + rowHeight, tableRight, currentY + rowHeight, paint)
-            paint.style = Paint.Style.FILL
+            textPaint.isFakeBoldText = false
+            textPaint.color = inkText
+            textPaint.textSize = 9.5f
+            canvas.drawText(fullM.toString(), (xFull + xPass) / 2f, cy, textPaint)
+            canvas.drawText(passM.toString(), (xPass + xT1) / 2f, cy, textPaint)
 
-            currentY += rowHeight
+            fun drawCellOrDash(enabled: Boolean, value: Int, x1: Float, x2: Float, subLabel: String? = null) {
+                val cx = (x1 + x2) / 2f
+                if (!enabled) {
+                    textPaint.color = borderRed
+                    textPaint.isFakeBoldText = true
+                    textPaint.textSize = 12f
+                    canvas.drawText("—", cx, cy, textPaint)
+                } else {
+                    if (!subLabel.isNullOrBlank()) {
+                        textPaint.color = navyText
+                        textPaint.isFakeBoldText = true
+                        textPaint.textSize = 7.2f
+                        canvas.drawText(subLabel, cx, curY + 11f, textPaint)
+                        textPaint.color = inkText
+                        textPaint.isFakeBoldText = false
+                        textPaint.textSize = 9.2f
+                        canvas.drawText(value.toString(), cx, curY + rowH - 8f, textPaint)
+                    } else {
+                        textPaint.color = inkText
+                        textPaint.isFakeBoldText = false
+                        textPaint.textSize = 9.5f
+                        canvas.drawText(value.toString(), cx, cy, textPaint)
+                    }
+                }
+            }
+
+            val isDrillRow = subName.lowercase().contains("drill") || subName.lowercase().contains("work")
+            drawCellOrDash(hasT1, t1, xT1, xT2)
+            drawCellOrDash(hasT2, t2, xT2, xT3W)
+            drawCellOrDash(hasT3W, t3w, xT3W, xT3O, if (isDrillRow) "Drill" else null)
+            drawCellOrDash(hasT3O, t3o, xT3O, xT3Tot, if (isDrillRow) "W.E." else null)
+
+            textPaint.color = inkText
+            textPaint.isFakeBoldText = false
+            textPaint.textSize = 9.5f
+            canvas.drawText(t3Tot.toString(), (xT3Tot + xTotal) / 2f, cy, textPaint)
+
+            textPaint.color = navyText
+            textPaint.isFakeBoldText = true
+            canvas.drawText(rowTot.toString(), (xTotal + xHigh) / 2f, cy, textPaint)
+
+            textPaint.color = inkText
+            textPaint.isFakeBoldText = false
+            canvas.drawText(rowHigh.toString(), (xHigh + xGrade) / 2f, cy, textPaint)
+
+            textPaint.color = navyText
+            textPaint.isFakeBoldText = true
+            canvas.drawText(rowGrade, (xGrade + xEnd) / 2f, cy, textPaint)
+
+            canvas.drawLine(xSub, curY + rowH, xEnd, curY + rowH, linePaint)
+            curY += rowH
         }
 
-        // Table border
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1f
-        paint.color = Color.parseColor("#CBD5E1")
-        canvas.drawRect(tableLeft, tableTop, tableRight, currentY, paint)
-        paint.style = Paint.Style.FILL
+        val overallRes = GradeCalculator.calculate(grandObt, grandFull)
+        val totY = bodyBottom + totalRowH / 2f + 4f
+        textPaint.color = navyText
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 10.5f
+        canvas.drawText("TOTAL", (xSub + xFull) / 2f, totY, textPaint)
 
-        // Summary Card
-        currentY += 18f
-        val percentage = if (grandFull > 0) (grandObtained.toDouble() / grandFull * 100) else 0.0
-        val finalStatus = if (isPassed) "PASSED" else "FAILED"
-        val overallGrade = when {
-            percentage >= 90 -> "AA"
-            percentage >= 80 -> "A+"
-            percentage >= 70 -> "A"
-            percentage >= 60 -> "B+"
-            percentage >= 50 -> "B"
-            percentage >= 35 -> "C"
-            percentage >= 25 -> "D"
-            else -> "F"
+        textPaint.textSize = 9.5f
+        canvas.drawText(grandFull.toString(), (xFull + xPass) / 2f, totY, textPaint)
+        canvas.drawText(grandPass.toString(), (xPass + xT1) / 2f, totY, textPaint)
+        canvas.drawText(grandT1.toString(), (xT1 + xT2) / 2f, totY, textPaint)
+        canvas.drawText(grandT2.toString(), (xT2 + xT3W) / 2f, totY, textPaint)
+        canvas.drawText(grandT3W.toString(), (xT3W + xT3O) / 2f, totY, textPaint)
+        canvas.drawText(grandT3O.toString(), (xT3O + xT3Tot) / 2f, totY, textPaint)
+        canvas.drawText(grandT3Tot.toString(), (xT3Tot + xTotal) / 2f, totY, textPaint)
+        canvas.drawText(grandObt.toString(), (xTotal + xHigh) / 2f, totY, textPaint)
+        textPaint.textSize = 8.2f
+        canvas.drawText(String.format("%.1f%%", overallRes.percentage), (xHigh + xGrade) / 2f, totY, textPaint)
+        textPaint.textSize = 10.5f
+        canvas.drawText(overallRes.grade, (xGrade + xEnd) / 2f, totY, textPaint)
+
+        canvas.drawRect(xSub, tableTop, xEnd, tableBottom, linePaint)
+        canvas.drawLine(xSub, bodyTop, xEnd, bodyTop, linePaint)
+        canvas.drawLine(xT3W, midHeaderY, xTotal, midHeaderY, linePaint)
+        for (x in colXs) {
+            val topY = if (x == xT3O || x == xT3Tot) midHeaderY else tableTop
+            canvas.drawLine(x, topY, x, tableBottom, linePaint)
         }
 
-        paint.color = Color.parseColor("#F1F5F9")
-        canvas.drawRoundRect(tableLeft, currentY, tableRight, currentY + 54f, 6f, 6f, paint)
+        val footerTop = tableBottom + 28f
+        val progressVal = summary?.progress?.ifBlank { overallRes.remark } ?: overallRes.remark
+        val attendanceVal = summary?.attendance?.ifBlank { "Regular" } ?: "Regular"
+        val characterVal = summary?.character?.ifBlank { "Good" } ?: "Good"
+        val positionVal = summary?.positionInClass?.ifBlank { computedPosition } ?: computedPosition
+        val remarksVal = summary?.remarks.orEmpty()
 
-        paint.color = Color.parseColor("#0F3D6E")
-        paint.textSize = 10.5f
-        paint.isFakeBoldText = true
-        canvas.drawText("Grand Total: $grandObtained / $grandFull", tableLeft + 14f, currentY + 23f, paint)
-        canvas.drawText(String.format("Percentage: %.2f%%", percentage), tableLeft + 14f, currentY + 41f, paint)
-        canvas.drawText("Overall Grade: $overallGrade", 240f, currentY + 32f, paint)
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyText
+            textSize = 10.5f
+            isFakeBoldText = true
+            textAlign = Paint.Align.LEFT
+        }
+        val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkText
+            textSize = 10.5f
+            isFakeBoldText = false
+            textAlign = Paint.Align.LEFT
+        }
+        val dotLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f
+            pathEffect = DashPathEffect(floatArrayOf(2f, 2f), 0f)
+        }
 
-        paint.color = if (isPassed) Color.parseColor("#16A34A") else Color.parseColor("#DC2626")
-        paint.textSize = 13f
-        canvas.drawText("Result: $finalStatus", 420f, currentY + 32f, paint)
+        val leftLines = listOf(
+            "Progress :" to progressVal,
+            "Attendance :" to attendanceVal,
+            "Character :" to characterVal,
+            "Position in class :" to positionVal,
+            "Remarks :" to remarksVal
+        )
+        var ly = footerTop
+        for ((label, value) in leftLines) {
+            canvas.drawText(label, xSub + 4f, ly, labelPaint)
+            val labelW = labelPaint.measureText(label)
+            val lineStart = xSub + 10f + labelW
+            val lineEnd = 335f
+            canvas.drawLine(lineStart, ly + 2f, lineEnd, ly + 2f, dotLinePaint)
+            if (value.isNotBlank()) {
+                canvas.drawText(value.take(28), lineStart + 4f, ly - 1f, valPaint)
+            }
+            ly += 27f
+        }
 
-        // Signatures
-        val signY = a4Height - 90f
-        paint.color = Color.GRAY
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1f
-        canvas.drawLine(50f, signY, 180f, signY, paint)
-        canvas.drawLine((a4Width - 180).toFloat(), signY, (a4Width - 50).toFloat(), signY, paint)
+        val sigLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyText
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        val sigLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyText
+            textSize = 10f
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
 
-        paint.style = Paint.Style.FILL
-        paint.color = Color.BLACK
-        paint.textSize = 9.5f
-        paint.isFakeBoldText = false
-        paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("Class Teacher Signature", 115f, signY + 18f, paint)
-        canvas.drawText("Headmaster / Seal", (a4Width - 115).toFloat(), signY + 18f, paint)
+        val sigX1 = 385f
+        val sigX2 = 562f
+        val sigCx = (sigX1 + sigX2) / 2f
+
+        val sig1Y = footerTop + 14f
+        canvas.drawLine(sigX1, sig1Y, sigX2, sig1Y, sigLinePaint)
+        canvas.drawText("Sign. of Class Teacher", sigCx, sig1Y + 14f, sigLabelPaint)
+
+        val sig2Y = sig1Y + 52f
+        canvas.drawLine(sigX1, sig2Y, sigX2, sig2Y, sigLinePaint)
+        canvas.drawText("Sign. of Guardian", sigCx, sig2Y + 14f, sigLabelPaint)
+
+        val sig3Y = sig2Y + 52f
+        canvas.drawLine(sigX1, sig3Y, sigX2, sig3Y, sigLinePaint)
+        canvas.drawText("Sign. of Principal", sigCx, sig3Y + 14f, sigLabelPaint)
     }
 }

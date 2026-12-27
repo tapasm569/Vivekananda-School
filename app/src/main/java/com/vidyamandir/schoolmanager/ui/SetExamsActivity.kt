@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.EditText
@@ -13,12 +14,16 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.room.withTransaction
+import com.google.android.material.chip.Chip
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.ExamDefinition
 import com.vidyamandir.schoolmanager.data.ExamSubject
+import com.vidyamandir.schoolmanager.data.SchoolClass
 import com.vidyamandir.schoolmanager.databinding.ActivitySetExamsBinding
 import com.vidyamandir.schoolmanager.databinding.ItemExamSubjectConfigBinding
 import com.vidyamandir.schoolmanager.databinding.ItemMonthFeeBinding
+import com.vidyamandir.schoolmanager.domain.GradeCalculator
+import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -39,13 +44,34 @@ data class SubjectConfigItem(
     var hasTerm3Oral: Boolean = true,
     var maxTerm3Oral: Int = 10,
     var term3WrittenLabel: String = "Written",
-    var term3OralLabel: String = "Oral/Practical"
+    var term3OralLabel: String = "Oral/Practical",
+    var isExpanded: Boolean = false
 ) {
     fun computeFullMarks(): Int {
         return (if (hasTerm1) maxTerm1 else 0) +
             (if (hasTerm2) maxTerm2 else 0) +
             (if (hasTerm3Written) maxTerm3Written else 0) +
             (if (hasTerm3Oral) maxTerm3Oral else 0)
+    }
+
+    fun presetLabel(): String = when {
+        hasTerm1 && hasTerm2 && hasTerm3Written && hasTerm3Oral && computeFullMarks() == 100 -> "Std 100"
+        hasTerm1 && hasTerm2 && hasTerm3Written && !hasTerm3Oral && computeFullMarks() == 100 -> "Math 100"
+        !hasTerm1 && !hasTerm2 && hasTerm3Written && !hasTerm3Oral && computeFullMarks() == 50 -> "Draw 50"
+        !hasTerm1 && !hasTerm2 && hasTerm3Written && hasTerm3Oral && computeFullMarks() == 50 -> "Drill 50"
+        else -> "Custom ${computeFullMarks()}"
+    }
+
+    fun summaryText(): String {
+        val parts = mutableListOf<String>()
+        if (hasTerm1) parts.add("1st:$maxTerm1")
+        if (hasTerm2) parts.add("2nd:$maxTerm2")
+        val t3 = buildList {
+            if (hasTerm3Written) add("${term3WrittenLabel.take(4)}:$maxTerm3Written")
+            if (hasTerm3Oral) add("${term3OralLabel.take(4)}:$maxTerm3Oral")
+        }.joinToString("+")
+        if (t3.isNotBlank()) parts.add("3rd($t3)")
+        return "Full: ${computeFullMarks()} • Pass: $passMarks • ${parts.joinToString(" | ")}"
     }
 }
 
@@ -55,8 +81,11 @@ class SetExamsActivity : AppCompatActivity() {
     private lateinit var db: AppDatabase
     private val configuredSubjects = mutableListOf<SubjectConfigItem>()
     private lateinit var subjectAdapter: SubjectConfigAdapter
-    private var availableClassUnits = mutableListOf<String>()
+
+    private val availableClassUnits = mutableListOf<String>()
     private val availableClassSubjects = mutableMapOf<String, List<String>>()
+    private val classEntityByLabel = mutableMapOf<String, SchoolClass>()
+
     private var editingExamId: Long? = null
     private var editingExam: ExamDefinition? = null
     private var selectedAcademicYear = Calendar.getInstance().get(Calendar.YEAR)
@@ -70,6 +99,7 @@ class SetExamsActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { finish() }
 
         setupSessionYearPicker()
+        setupSuggestionChips()
         setupSubjectsRecycler()
         loadClasses()
         observeExams()
@@ -83,14 +113,14 @@ class SetExamsActivity : AppCompatActivity() {
 
         binding.btnLoadTemplate.setOnClickListener {
             configuredSubjects.clear()
-            configuredSubjects.addAll(printedSchoolTemplate())
+            configuredSubjects.addAll(GradeCalculator.STANDARD_SCHOOL_SUBJECTS.map { buildSmartSubject(it) })
             subjectAdapter.notifyDataSetChanged()
             updateGrandSummary()
-            Toast.makeText(this, "Loaded 11-subject 3-Term printed card template (1000 Marks)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Loaded all 11 standard subjects (1000 Marks)", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnAddSubject.setOnClickListener {
-            configuredSubjects.add(SubjectConfigItem("New Subject"))
+            configuredSubjects.add(SubjectConfigItem("New Subject", isExpanded = true))
             subjectAdapter.notifyItemInserted(configuredSubjects.size - 1)
             updateGrandSummary()
         }
@@ -110,15 +140,37 @@ class SetExamsActivity : AppCompatActivity() {
         )
         selectedAcademicYear = currentYear
         binding.actvAcademicYear.setText(selectedAcademicYear.toString(), false)
-        binding.etExamName.setText("Annual 3-Term Evaluation $selectedAcademicYear")
+        binding.etExamName.setText("REPORT CARD $selectedAcademicYear")
         binding.etExamDate.setText("$selectedAcademicYear-12-20")
 
         binding.actvAcademicYear.setOnItemClickListener { _, _, position, _ ->
             selectedAcademicYear = years[position]
             if (editingExam == null) {
-                binding.etExamName.setText("Annual 3-Term Evaluation $selectedAcademicYear")
+                binding.etExamName.setText("REPORT CARD $selectedAcademicYear")
                 binding.etExamDate.setText("$selectedAcademicYear-12-20")
             }
+        }
+    }
+
+    private fun setupSuggestionChips() {
+        binding.chipGroupSubjectSuggestions.removeAllViews()
+        GradeCalculator.STANDARD_SCHOOL_SUBJECTS.forEach { subjectName ->
+            val chip = Chip(this).apply {
+                text = "+ $subjectName"
+                isCheckable = false
+                textSize = 11f
+                setOnClickListener {
+                    val exists = configuredSubjects.any { it.name.trim().equals(subjectName, ignoreCase = true) }
+                    if (exists) {
+                        Toast.makeText(this@SetExamsActivity, "$subjectName already added", Toast.LENGTH_SHORT).show()
+                    } else {
+                        configuredSubjects.add(buildSmartSubject(subjectName))
+                        subjectAdapter.notifyItemInserted(configuredSubjects.size - 1)
+                        updateGrandSummary()
+                    }
+                }
+            }
+            binding.chipGroupSubjectSuggestions.addView(chip)
         }
     }
 
@@ -137,43 +189,14 @@ class SetExamsActivity : AppCompatActivity() {
             "Subjects: ${configuredSubjects.size}  •  Full Marks: $totalFull  •  Pass Marks: $totalPass"
     }
 
-    private fun printedSchoolTemplate(): List<SubjectConfigItem> {
-        return listOf(
-            SubjectConfigItem("Bengali", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("English", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("Mathematics", 100, 40, true, 20, true, 30, true, 50, false, 0),
-            SubjectConfigItem("General Knowledge", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("Hindi", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("History", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("Geography", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("Science", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("Computer", 100, 40, true, 20, true, 30, true, 40, true, 10),
-            SubjectConfigItem("Drawing", 50, 20, false, 0, false, 0, true, 50, false, 0),
-            SubjectConfigItem(
-                name = "Drill/Work Education",
-                fullMarks = 50,
-                passMarks = 20,
-                hasTerm1 = false,
-                maxTerm1 = 0,
-                hasTerm2 = false,
-                maxTerm2 = 0,
-                hasTerm3Written = true,
-                maxTerm3Written = 25,
-                hasTerm3Oral = true,
-                maxTerm3Oral = 25,
-                term3WrittenLabel = "Drill",
-                term3OralLabel = "W.E."
-            )
-        )
-    }
-
     private fun buildSmartSubject(name: String): SubjectConfigItem {
-        val lower = name.trim().lowercase()
+        val clean = name.trim()
+        val lower = clean.lowercase()
         return when {
-            lower.contains("math") -> SubjectConfigItem(name.trim(), 100, 40, true, 20, true, 30, true, 50, false, 0)
-            lower.contains("draw") -> SubjectConfigItem(name.trim(), 50, 20, false, 0, false, 0, true, 50, false, 0)
+            lower.contains("math") -> SubjectConfigItem(clean, 100, 40, true, 20, true, 30, true, 50, false, 0)
+            lower.contains("draw") -> SubjectConfigItem(clean, 50, 20, false, 0, false, 0, true, 50, false, 0)
             lower.contains("drill") || lower.contains("work") -> SubjectConfigItem(
-                name = name.trim(),
+                name = clean,
                 fullMarks = 50,
                 passMarks = 20,
                 hasTerm1 = false,
@@ -187,7 +210,7 @@ class SetExamsActivity : AppCompatActivity() {
                 term3WrittenLabel = "Drill",
                 term3OralLabel = "W.E."
             )
-            else -> SubjectConfigItem(name.trim(), 100, 40, true, 20, true, 30, true, 40, true, 10)
+            else -> SubjectConfigItem(clean, 100, 40, true, 20, true, 30, true, 40, true, 10)
         }
     }
 
@@ -196,7 +219,7 @@ class SetExamsActivity : AppCompatActivity() {
         val newSubjects = if (names.isNotEmpty()) {
             names.map { buildSmartSubject(it) }
         } else {
-            printedSchoolTemplate()
+            GradeCalculator.STANDARD_SCHOOL_SUBJECTS.map { buildSmartSubject(it) }
         }
 
         configuredSubjects.clear()
@@ -210,10 +233,13 @@ class SetExamsActivity : AppCompatActivity() {
             val classes = db.schoolDao().getAllClasses().first()
             availableClassUnits.clear()
             availableClassSubjects.clear()
+            classEntityByLabel.clear()
+
             for (cls in classes) {
                 for (unit in cls.getDisplayUnits()) {
                     val label = if (unit.second.isNotBlank()) "${unit.first} (Sec ${unit.second})" else unit.first
                     availableClassUnits.add(label)
+                    classEntityByLabel[label] = cls
                     availableClassSubjects[label] = cls.subjects
                         .split(",")
                         .map { it.trim() }
@@ -229,7 +255,7 @@ class SetExamsActivity : AppCompatActivity() {
                     populateSubjectsForClass(availableClassUnits[0])
                 } else {
                     configuredSubjects.clear()
-                    configuredSubjects.addAll(printedSchoolTemplate())
+                    configuredSubjects.addAll(GradeCalculator.STANDARD_SCHOOL_SUBJECTS.map { buildSmartSubject(it) })
                     subjectAdapter.notifyDataSetChanged()
                     updateGrandSummary()
                 }
@@ -245,7 +271,7 @@ class SetExamsActivity : AppCompatActivity() {
         val academicYear = oldExam?.academicYear ?: selectedAcademicYear
 
         if (selectedClass.isBlank() || examName.isBlank() || examDate.isBlank()) {
-            Toast.makeText(this, "Please enter class, exam title and date", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Please select Class and Exam Title", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -274,9 +300,13 @@ class SetExamsActivity : AppCompatActivity() {
             }
         }
 
+        val shouldSyncClass = binding.cbSyncToClass.isChecked
+        val matchedClassEntity = classEntityByLabel[selectedClass]
+
         lifecycleScope.launch {
             try {
                 var subjectsLocked = false
+                var updatedClassForSync: SchoolClass? = null
 
                 withContext(Dispatchers.IO) {
                     db.withTransaction {
@@ -285,6 +315,15 @@ class SetExamsActivity : AppCompatActivity() {
 
                         check(duplicate == null || duplicate.id == editingExamId) {
                             "An exam with this title already exists for this class and session"
+                        }
+
+                        if (shouldSyncClass && matchedClassEntity != null) {
+                            val csv = names.joinToString(", ")
+                            if (matchedClassEntity.subjects != csv) {
+                                val updated = matchedClassEntity.copy(subjects = csv)
+                                dao.updateClass(updated)
+                                updatedClassForSync = updated
+                            }
                         }
 
                         if (oldExam != null) {
@@ -343,16 +382,22 @@ class SetExamsActivity : AppCompatActivity() {
                     }
                 }
 
+                updatedClassForSync?.let { cls ->
+                    FirebaseSyncManager.syncClass(cls)
+                    availableClassSubjects[selectedClass] = names
+                    classEntityByLabel[selectedClass] = cls
+                }
+
                 editingExamId = null
                 editingExam = null
-                binding.btnSaveExamConfig.text = "Save 3-Term Exam Setup"
+                binding.btnSaveExamConfig.text = "Save 3-Term Exam"
 
                 Toast.makeText(
                     this@SetExamsActivity,
                     when {
-                        subjectsLocked -> "Exam date updated. Subjects are locked because marks already exist."
-                        oldExam != null -> "3-Term Exam updated successfully!"
-                        else -> "3-Term Exam saved for $selectedClass ($academicYear)!"
+                        subjectsLocked -> "Exam date updated (subjects locked because marks exist)."
+                        oldExam != null -> "Exam updated!"
+                        else -> "Saved $examName for $selectedClass!"
                     },
                     Toast.LENGTH_LONG
                 ).show()
@@ -385,31 +430,25 @@ class SetExamsActivity : AppCompatActivity() {
                             val b = ItemMonthFeeBinding.bind(holder.itemView)
 
                             b.tvMonthName.text = "${exam.examName} (${exam.targetClass})"
-                            b.tvFeeBreakdown.text = "Date: ${exam.examDate} • Session: ${exam.academicYear}"
+                            b.tvFeeBreakdown.text = "Session: ${exam.academicYear} • Date: ${exam.examDate}"
                             b.tvStatusBadge.text = "3-TERM"
-                            b.cbSelectMonth.visibility = android.view.View.GONE
-                            b.btnEditClass.visibility = android.view.View.VISIBLE
-                            b.btnDeleteExam.visibility = android.view.View.VISIBLE
+                            b.cbSelectMonth.visibility = View.GONE
+                            b.btnEditClass.visibility = View.VISIBLE
+                            b.btnDeleteExam.visibility = View.VISIBLE
 
                             b.btnEditClass.setOnClickListener { loadExamForEditing(exam) }
 
                             b.btnDeleteExam.setOnClickListener {
                                 androidx.appcompat.app.AlertDialog.Builder(this@SetExamsActivity)
                                     .setTitle("Delete ${exam.examName}?")
-                                    .setMessage("This will remove the exam setup and its configured subjects. Existing student result records will be retained. Continue?")
+                                    .setMessage("Removes exam setup & configured subjects. Student marks remain saved.")
                                     .setNegativeButton("Cancel", null)
                                     .setPositiveButton("Delete") { _, _ ->
                                         lifecycleScope.launch {
-                                            try {
-                                                withContext(Dispatchers.IO) {
-                                                    db.withTransaction {
-                                                        db.schoolDao().deleteExam(exam)
-                                                    }
-                                                }
-                                                Toast.makeText(this@SetExamsActivity, "Exam deleted.", Toast.LENGTH_SHORT).show()
-                                            } catch (e: Exception) {
-                                                Toast.makeText(this@SetExamsActivity, "Delete failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                            withContext(Dispatchers.IO) {
+                                                db.withTransaction { db.schoolDao().deleteExam(exam) }
                                             }
+                                            Toast.makeText(this@SetExamsActivity, "Exam deleted", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                     .show()
@@ -424,46 +463,42 @@ class SetExamsActivity : AppCompatActivity() {
 
     private fun loadExamForEditing(exam: ExamDefinition) {
         lifecycleScope.launch {
-            try {
-                val loadedSubjects = withContext(Dispatchers.IO) {
-                    db.schoolDao().getSubjectsForExam(exam.id).map { s ->
-                        SubjectConfigItem(
-                            name = s.subjectName,
-                            fullMarks = s.fullMarks,
-                            passMarks = s.passMarks,
-                            hasTerm1 = s.hasTerm1,
-                            maxTerm1 = s.maxTerm1,
-                            hasTerm2 = s.hasTerm2,
-                            maxTerm2 = s.maxTerm2,
-                            hasTerm3Written = s.hasTerm3Written,
-                            maxTerm3Written = s.maxTerm3Written,
-                            hasTerm3Oral = s.hasTerm3Oral,
-                            maxTerm3Oral = s.maxTerm3Oral,
-                            term3WrittenLabel = s.term3WrittenLabel,
-                            term3OralLabel = s.term3OralLabel
-                        )
-                    }
+            val loadedSubjects = withContext(Dispatchers.IO) {
+                db.schoolDao().getSubjectsForExam(exam.id).map { s ->
+                    SubjectConfigItem(
+                        name = s.subjectName,
+                        fullMarks = s.fullMarks,
+                        passMarks = s.passMarks,
+                        hasTerm1 = s.hasTerm1,
+                        maxTerm1 = s.maxTerm1,
+                        hasTerm2 = s.hasTerm2,
+                        maxTerm2 = s.maxTerm2,
+                        hasTerm3Written = s.hasTerm3Written,
+                        maxTerm3Written = s.maxTerm3Written,
+                        hasTerm3Oral = s.hasTerm3Oral,
+                        maxTerm3Oral = s.maxTerm3Oral,
+                        term3WrittenLabel = s.term3WrittenLabel,
+                        term3OralLabel = s.term3OralLabel
+                    )
                 }
-
-                editingExamId = exam.id
-                editingExam = exam
-                selectedAcademicYear = exam.academicYear
-
-                binding.etExamName.setText(exam.examName)
-                binding.etExamDate.setText(exam.examDate)
-                binding.actvClassSelect.setText(exam.targetClass, false)
-                binding.actvAcademicYear.setText(exam.academicYear.toString(), false)
-
-                configuredSubjects.clear()
-                configuredSubjects.addAll(loadedSubjects)
-                subjectAdapter.notifyDataSetChanged()
-                updateGrandSummary()
-
-                binding.btnSaveExamConfig.text = "Update 3-Term Exam"
-                Toast.makeText(this@SetExamsActivity, "Loaded exam for editing", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this@SetExamsActivity, "Could not load exam: ${e.message}", Toast.LENGTH_LONG).show()
             }
+
+            editingExamId = exam.id
+            editingExam = exam
+            selectedAcademicYear = exam.academicYear
+
+            binding.etExamName.setText(exam.examName)
+            binding.etExamDate.setText(exam.examDate)
+            binding.actvClassSelect.setText(exam.targetClass, false)
+            binding.actvAcademicYear.setText(exam.academicYear.toString(), false)
+
+            configuredSubjects.clear()
+            configuredSubjects.addAll(loadedSubjects)
+            subjectAdapter.notifyDataSetChanged()
+            updateGrandSummary()
+
+            binding.btnSaveExamConfig.text = "Update Exam"
+            Toast.makeText(this@SetExamsActivity, "Loaded exam for editing", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -507,12 +542,19 @@ class SetExamsActivity : AppCompatActivity() {
             b.cbTerm3Oral.setOnCheckedChangeListener(null)
 
             val isDrill = item.name.lowercase().contains("drill") || item.name.lowercase().contains("work")
-            b.cbTerm3Written.text = if (isDrill) "Drill" else "3rd Written"
-            b.cbTerm3Oral.text = if (isDrill) "W.E." else "3rd Oral/Pr."
+            b.cbTerm3Written.text = if (isDrill) "Drill" else "3rd Writ."
+            b.cbTerm3Oral.text = if (isDrill) "W.E." else "3rd Oral"
 
             b.etSubjectName.setText(item.name)
+            b.tvMarksSummary.text = item.summaryText()
+            b.btnPresetCycle.text = item.presetLabel()
+            b.llMarksDetails.visibility = if (item.isExpanded) View.VISIBLE else View.GONE
+            b.btnExpandDetails.text = if (item.isExpanded) "Hide" else "Edit"
+
             b.etFullMarks.setText(item.computeFullMarks().toString())
             b.etPassMarks.setText(item.passMarks.toString())
+            b.etFullMarks.isFocusable = false
+            b.etFullMarks.isFocusableInTouchMode = false
 
             b.cbTerm1.isChecked = item.hasTerm1
             b.cbTerm2.isChecked = item.hasTerm2
@@ -529,20 +571,61 @@ class SetExamsActivity : AppCompatActivity() {
             b.etMaxTerm3Written.isEnabled = item.hasTerm3Written
             b.etMaxTerm3Oral.isEnabled = item.hasTerm3Oral
 
-            b.etFullMarks.isFocusable = false
-            b.etFullMarks.isFocusableInTouchMode = false
-            b.etFullMarks.isClickable = false
-
-            fun recalc(updatePassTo40Pct: Boolean) {
+            fun refreshSummary(autoPass: Boolean) {
                 item.fullMarks = item.computeFullMarks()
                 b.etFullMarks.setText(item.fullMarks.toString())
-                if (updatePassTo40Pct) {
+                if (autoPass) {
                     item.passMarks = (item.fullMarks * 0.40).roundToInt()
-                    val passStr = item.passMarks.toString()
-                    if (b.etPassMarks.text?.toString() != passStr) {
-                        b.etPassMarks.setText(passStr)
+                    if (b.etPassMarks.text?.toString() != item.passMarks.toString()) {
+                        b.etPassMarks.setText(item.passMarks.toString())
                     }
                 }
+                b.tvMarksSummary.text = item.summaryText()
+                b.btnPresetCycle.text = item.presetLabel()
+                onTotalsChanged()
+            }
+
+            b.btnExpandDetails.setOnClickListener {
+                item.isExpanded = !item.isExpanded
+                b.llMarksDetails.visibility = if (item.isExpanded) View.VISIBLE else View.GONE
+                b.btnExpandDetails.text = if (item.isExpanded) "Hide" else "Edit"
+            }
+
+            b.btnPresetCycle.setOnClickListener {
+                val pos = holder.adapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                when (item.presetLabel()) {
+                    "Std 100" -> {
+                        item.hasTerm1 = true; item.maxTerm1 = 20
+                        item.hasTerm2 = true; item.maxTerm2 = 30
+                        item.hasTerm3Written = true; item.maxTerm3Written = 50
+                        item.hasTerm3Oral = false; item.maxTerm3Oral = 0
+                        item.passMarks = 40
+                    }
+                    "Math 100" -> {
+                        item.hasTerm1 = false; item.maxTerm1 = 0
+                        item.hasTerm2 = false; item.maxTerm2 = 0
+                        item.hasTerm3Written = true; item.maxTerm3Written = 50
+                        item.hasTerm3Oral = false; item.maxTerm3Oral = 0
+                        item.passMarks = 20
+                    }
+                    "Draw 50" -> {
+                        item.hasTerm1 = false; item.maxTerm1 = 0
+                        item.hasTerm2 = false; item.maxTerm2 = 0
+                        item.hasTerm3Written = true; item.maxTerm3Written = 25
+                        item.hasTerm3Oral = true; item.maxTerm3Oral = 25
+                        item.passMarks = 20
+                    }
+                    else -> {
+                        item.hasTerm1 = true; item.maxTerm1 = 20
+                        item.hasTerm2 = true; item.maxTerm2 = 30
+                        item.hasTerm3Written = true; item.maxTerm3Written = 40
+                        item.hasTerm3Oral = true; item.maxTerm3Oral = 10
+                        item.passMarks = 40
+                    }
+                }
+                item.fullMarks = item.computeFullMarks()
+                notifyItemChanged(pos)
                 onTotalsChanged()
             }
 
@@ -551,67 +634,39 @@ class SetExamsActivity : AppCompatActivity() {
                 val drillNow = it.lowercase().contains("drill") || it.lowercase().contains("work")
                 item.term3WrittenLabel = if (drillNow) "Drill" else "Written"
                 item.term3OralLabel = if (drillNow) "W.E." else "Oral/Practical"
-                b.cbTerm3Written.text = if (drillNow) "Drill" else "3rd Written"
-                b.cbTerm3Oral.text = if (drillNow) "W.E." else "3rd Oral/Pr."
+                b.cbTerm3Written.text = if (drillNow) "Drill" else "3rd Writ."
+                b.cbTerm3Oral.text = if (drillNow) "W.E." else "3rd Oral"
             }
 
             watch(holder, b.etPassMarks) {
                 item.passMarks = it.toIntOrNull() ?: 0
+                b.tvMarksSummary.text = item.summaryText()
                 onTotalsChanged()
             }
-
-            watch(holder, b.etMaxTerm1) {
-                item.maxTerm1 = it.toIntOrNull() ?: 0
-                recalc(true)
-            }
-            watch(holder, b.etMaxTerm2) {
-                item.maxTerm2 = it.toIntOrNull() ?: 0
-                recalc(true)
-            }
-            watch(holder, b.etMaxTerm3Written) {
-                item.maxTerm3Written = it.toIntOrNull() ?: 0
-                recalc(true)
-            }
-            watch(holder, b.etMaxTerm3Oral) {
-                item.maxTerm3Oral = it.toIntOrNull() ?: 0
-                recalc(true)
-            }
+            watch(holder, b.etMaxTerm1) { item.maxTerm1 = it.toIntOrNull() ?: 0; refreshSummary(true) }
+            watch(holder, b.etMaxTerm2) { item.maxTerm2 = it.toIntOrNull() ?: 0; refreshSummary(true) }
+            watch(holder, b.etMaxTerm3Written) { item.maxTerm3Written = it.toIntOrNull() ?: 0; refreshSummary(true) }
+            watch(holder, b.etMaxTerm3Oral) { item.maxTerm3Oral = it.toIntOrNull() ?: 0; refreshSummary(true) }
 
             b.cbTerm1.setOnCheckedChangeListener { _, checked ->
-                item.hasTerm1 = checked
-                b.etMaxTerm1.isEnabled = checked
-                if (checked && item.maxTerm1 == 0) {
-                    item.maxTerm1 = 20
-                    b.etMaxTerm1.setText("20")
-                }
-                recalc(true)
+                item.hasTerm1 = checked; b.etMaxTerm1.isEnabled = checked
+                if (checked && item.maxTerm1 == 0) { item.maxTerm1 = 20; b.etMaxTerm1.setText("20") }
+                refreshSummary(true)
             }
             b.cbTerm2.setOnCheckedChangeListener { _, checked ->
-                item.hasTerm2 = checked
-                b.etMaxTerm2.isEnabled = checked
-                if (checked && item.maxTerm2 == 0) {
-                    item.maxTerm2 = 30
-                    b.etMaxTerm2.setText("30")
-                }
-                recalc(true)
+                item.hasTerm2 = checked; b.etMaxTerm2.isEnabled = checked
+                if (checked && item.maxTerm2 == 0) { item.maxTerm2 = 30; b.etMaxTerm2.setText("30") }
+                refreshSummary(true)
             }
             b.cbTerm3Written.setOnCheckedChangeListener { _, checked ->
-                item.hasTerm3Written = checked
-                b.etMaxTerm3Written.isEnabled = checked
-                if (checked && item.maxTerm3Written == 0) {
-                    item.maxTerm3Written = 40
-                    b.etMaxTerm3Written.setText("40")
-                }
-                recalc(true)
+                item.hasTerm3Written = checked; b.etMaxTerm3Written.isEnabled = checked
+                if (checked && item.maxTerm3Written == 0) { item.maxTerm3Written = 40; b.etMaxTerm3Written.setText("40") }
+                refreshSummary(true)
             }
             b.cbTerm3Oral.setOnCheckedChangeListener { _, checked ->
-                item.hasTerm3Oral = checked
-                b.etMaxTerm3Oral.isEnabled = checked
-                if (checked && item.maxTerm3Oral == 0) {
-                    item.maxTerm3Oral = 10
-                    b.etMaxTerm3Oral.setText("10")
-                }
-                recalc(true)
+                item.hasTerm3Oral = checked; b.etMaxTerm3Oral.isEnabled = checked
+                if (checked && item.maxTerm3Oral == 0) { item.maxTerm3Oral = 10; b.etMaxTerm3Oral.setText("10") }
+                refreshSummary(true)
             }
 
             b.btnDeleteSubject.setOnClickListener {

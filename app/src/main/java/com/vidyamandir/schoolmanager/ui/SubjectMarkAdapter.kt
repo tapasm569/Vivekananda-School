@@ -1,5 +1,7 @@
 package com.vidyamandir.schoolmanager.ui
 
+import com.vidyamandir.schoolmanager.domain.GradeCalculator
+
 import android.text.Editable
 import android.text.TextWatcher
 import android.text.InputType
@@ -39,20 +41,7 @@ data class SubjectScoreItem(
 
     val grade: String
         get() {
-            val pct = if (fullMarks > 0)
-                obtainedMarks.toDouble() / fullMarks * 100
-            else 0.0
-
-            return when {
-                pct >= 90 -> "AA"
-                pct >= 80 -> "A+"
-                pct >= 70 -> "A"
-                pct >= 60 -> "B+"
-                pct >= 50 -> "B"
-                pct >= 35 -> "C"
-                pct >= 25 -> "D"
-                else -> "F"
-            }
+            return GradeCalculator.calculate(obtainedMarks, fullMarks).grade
         }
 }
 
