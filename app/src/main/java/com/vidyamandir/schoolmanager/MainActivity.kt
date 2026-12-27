@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import com.vidyamandir.schoolmanager.util.SchoolDataBackup
+import com.vidyamandir.schoolmanager.util.AppUpdateChecker
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.data.ExamDefinition
 import com.vidyamandir.schoolmanager.data.Student
@@ -84,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         updateToolbarSchoolName()
         setupToolbar()
         setupViewPagerWithBottomNav()
+        AppUpdateChecker.checkForUpdate(this, lifecycleScope, showUpToDateToast = false)
     }
 
     private fun profilePrefs() =
@@ -272,6 +274,37 @@ class MainActivity : AppCompatActivity() {
         addMenuCardRow(grid, cloudPull, marksheet)
         addMenuCardRow(grid, backup, restore)
         root.addView(grid)
+
+        val checkUpdate = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(android.graphics.Color.parseColor("#E0F2FE"), 15)
+            setPadding(dp(12), dp(13), dp(12), dp(13))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                dialog.dismiss()
+                AppUpdateChecker.checkForUpdate(this@MainActivity, lifecycleScope, showUpToDateToast = true)
+            }
+        }
+
+        checkUpdate.addView(TextView(this).apply {
+            text = "↻"
+            textSize = 20f
+            setTextColor(android.graphics.Color.parseColor("#0284C7"))
+        })
+
+        checkUpdate.addView(TextView(this).apply {
+            text = "Check for App Update  (v${AppUpdateChecker.getCurrentVersionName(this@MainActivity)})"
+            textSize = 13f
+            setTextColor(android.graphics.Color.parseColor("#0369A1"))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(10), 0, 0, 0)
+        })
+
+        root.addView(checkUpdate, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
 
         val logout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1147,7 +1180,8 @@ private fun showExamSelection(
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
-    private fun setupViewPagerWithBottomNav() {
+    private fun setupViewPagerWithBottomNav()
+        AppUpdateChecker.checkForUpdate(this, lifecycleScope, showUpToDateToast = false) {
         val pagerAdapter = object : FragmentStateAdapter(this) {
             override fun getItemCount(): Int = 4
 

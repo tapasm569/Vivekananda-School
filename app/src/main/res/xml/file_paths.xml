@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="report_cards" path="report_cards/" />
+    <cache-path name="updates" path="updates/" />
     <files-path name="profiles" path="profiles/" />
     <files-path name="payment_receipts" path="receipts/" />
 </paths>
