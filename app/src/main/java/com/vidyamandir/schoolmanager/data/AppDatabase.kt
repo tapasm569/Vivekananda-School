@@ -18,12 +18,13 @@ import kotlinx.coroutines.launch
         ExamDefinition::class,
         ExamSubject::class,
         ExamResult::class,
+        StudentExamSummary::class,
         ExamSubjectComponent::class,
         ExamResultComponent::class,
         FeePayment::class,
         LateFeeRule::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -99,11 +100,50 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-
         private val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
                     "ALTER TABLE students ADD COLUMN admissionYear INTEGER NOT NULL DEFAULT 2026"
+                )
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN passMarks INTEGER NOT NULL DEFAULT 40")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN hasTerm1 INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN maxTerm1 INTEGER NOT NULL DEFAULT 20")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN hasTerm2 INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN maxTerm2 INTEGER NOT NULL DEFAULT 30")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN hasTerm3Written INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN maxTerm3Written INTEGER NOT NULL DEFAULT 40")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN hasTerm3Oral INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN maxTerm3Oral INTEGER NOT NULL DEFAULT 10")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN term3WrittenLabel TEXT NOT NULL DEFAULT 'Written'")
+                database.execSQL("ALTER TABLE exam_subjects ADD COLUMN term3OralLabel TEXT NOT NULL DEFAULT 'Oral/Practical'")
+
+                database.execSQL("ALTER TABLE exam_results ADD COLUMN passMarks INTEGER NOT NULL DEFAULT 40")
+                database.execSQL("ALTER TABLE exam_results ADD COLUMN term1Marks INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE exam_results ADD COLUMN term2Marks INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE exam_results ADD COLUMN term3WrittenMarks INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE exam_results ADD COLUMN term3OralMarks INTEGER NOT NULL DEFAULT 0")
+
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `student_exam_summaries` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `studentId` INTEGER NOT NULL,
+                    `examName` TEXT NOT NULL,
+                    `academicYear` INTEGER NOT NULL,
+                    `progress` TEXT NOT NULL,
+                    `attendance` TEXT NOT NULL,
+                    `character` TEXT NOT NULL,
+                    `positionInClass` TEXT NOT NULL,
+                    `remarks` TEXT NOT NULL,
+                    FOREIGN KEY(`studentId`) REFERENCES `students`(`id`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE)"""
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_student_exam_summaries_studentId` ON `student_exam_summaries` (`studentId`)"
                 )
             }
         }
@@ -118,10 +158,16 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "vivekananda_vidyamandir.db"
                 )
-                .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
-                .fallbackToDestructiveMigrationOnDowngrade()
-                .addCallback(DatabaseCallback(scope))
-                .build()
+                    .addMigrations(
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
+                    )
+                    .fallbackToDestructiveMigrationOnDowngrade()
+                    .addCallback(DatabaseCallback(scope))
+                    .build()
                 INSTANCE = instance
                 instance
             }

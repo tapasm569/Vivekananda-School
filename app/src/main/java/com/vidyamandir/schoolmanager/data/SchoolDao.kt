@@ -259,4 +259,37 @@ interface SchoolDao {
 
     @Query("SELECT * FROM exam_subject_components")
     suspend fun getAllExamSubjectComponents(): List<ExamSubjectComponent>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStudentExamSummary(summary: StudentExamSummary): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStudentExamSummaries(summaries: List<StudentExamSummary>)
+
+    @Query("""
+        SELECT * FROM student_exam_summaries
+        WHERE studentId = :studentId
+        AND examName = :examName
+        AND academicYear = :academicYear
+        ORDER BY id DESC
+        LIMIT 1
+    """)
+    suspend fun getStudentExamSummary(
+        studentId: Long,
+        examName: String,
+        academicYear: Int
+    ): StudentExamSummary?
+
+    @Query("""
+        SELECT * FROM student_exam_summaries
+        WHERE examName = :examName
+        AND academicYear = :academicYear
+    """)
+    suspend fun getExamSummariesForExam(
+        examName: String,
+        academicYear: Int
+    ): List<StudentExamSummary>
+
+    @Query("SELECT * FROM student_exam_summaries")
+    suspend fun getAllStudentExamSummaries(): List<StudentExamSummary>
 }

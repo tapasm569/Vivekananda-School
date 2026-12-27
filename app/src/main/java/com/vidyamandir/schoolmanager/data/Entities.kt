@@ -1,5 +1,6 @@
 package com.vidyamandir.schoolmanager.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -15,7 +16,7 @@ data class SchoolClass(
     val monthlyFee: Double = 0.0,
     val hasSections: Boolean = false,
     val sections: String = "",
-    @androidx.room.ColumnInfo(defaultValue = "''")
+    @ColumnInfo(defaultValue = "''")
     val subjects: String = ""
 ) {
     @Exclude
@@ -55,7 +56,7 @@ data class Student(
     val address: String = "",
     val photoUri: String? = null,
     val admissionMonth: Int = 1,
-    @androidx.room.ColumnInfo(defaultValue = "2026")
+    @ColumnInfo(defaultValue = "2026")
     val admissionYear: Int = 2026,
     val monthlyFee: Double = 0.0,
     val isActive: Boolean = true
@@ -94,11 +95,33 @@ data class ExamSubject(
     val subjectName: String = "",
     val fullMarks: Int = 100,
     val hasWritten: Boolean = true,
-    val maxWritten: Int = 70,
-    val hasOral: Boolean = false,
+    val maxWritten: Int = 40,
+    val hasOral: Boolean = true,
     val maxOral: Int = 10,
     val hasPractical: Boolean = false,
-    val maxPractical: Int = 20
+    val maxPractical: Int = 0,
+    @ColumnInfo(defaultValue = "40")
+    val passMarks: Int = 40,
+    @ColumnInfo(defaultValue = "1")
+    val hasTerm1: Boolean = true,
+    @ColumnInfo(defaultValue = "20")
+    val maxTerm1: Int = 20,
+    @ColumnInfo(defaultValue = "1")
+    val hasTerm2: Boolean = true,
+    @ColumnInfo(defaultValue = "30")
+    val maxTerm2: Int = 30,
+    @ColumnInfo(defaultValue = "1")
+    val hasTerm3Written: Boolean = true,
+    @ColumnInfo(defaultValue = "40")
+    val maxTerm3Written: Int = 40,
+    @ColumnInfo(defaultValue = "1")
+    val hasTerm3Oral: Boolean = true,
+    @ColumnInfo(defaultValue = "10")
+    val maxTerm3Oral: Int = 10,
+    @ColumnInfo(defaultValue = "'Written'")
+    val term3WrittenLabel: String = "Written",
+    @ColumnInfo(defaultValue = "'Oral/Practical'")
+    val term3OralLabel: String = "Oral/Practical"
 )
 
 @IgnoreExtraProperties
@@ -126,11 +149,53 @@ data class ExamResult(
     val practicalMarks: Int = 0,
     val grade: String = "",
     val submittedByTeacher: String = "Admin",
-    val approvalStatus: String = "APPROVED"
+    val approvalStatus: String = "APPROVED",
+    @ColumnInfo(defaultValue = "40")
+    val passMarks: Int = 40,
+    @ColumnInfo(defaultValue = "0")
+    val term1Marks: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val term2Marks: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val term3WrittenMarks: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val term3OralMarks: Int = 0
 ) {
     @get:Exclude
-    val obtainedMarks: Int get() = writtenMarks + oralMarks + practicalMarks
+    val term3Total: Int get() = term3WrittenMarks + term3OralMarks
+
+    @get:Exclude
+    val obtainedMarks: Int
+        get() {
+            val threeTerm = term1Marks + term2Marks + term3WrittenMarks + term3OralMarks
+            return if (threeTerm > 0) threeTerm else (writtenMarks + oralMarks + practicalMarks)
+        }
 }
+
+@IgnoreExtraProperties
+@Entity(
+    tableName = "student_exam_summaries",
+    foreignKeys = [
+        ForeignKey(
+            entity = Student::class,
+            parentColumns = ["id"],
+            childColumns = ["studentId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["studentId"])]
+)
+data class StudentExamSummary(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val studentId: Long = 0,
+    val examName: String = "",
+    val academicYear: Int = 2026,
+    val progress: String = "",
+    val attendance: String = "Regular",
+    val character: String = "Good",
+    val positionInClass: String = "",
+    val remarks: String = ""
+)
 
 @IgnoreExtraProperties
 @Entity(

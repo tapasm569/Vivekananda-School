@@ -52,7 +52,7 @@ object SchoolDataBackup {
                 zip.closeEntry()
 
                 zip.putNextEntry(ZipEntry("backup_info.txt"))
-                zip.write("Vivekananda Vidyamandir\nDatabase version: 8\n".toByteArray())
+                zip.write("Vivekananda Vidyamandir\nDatabase version: 9\n".toByteArray())
                 zip.closeEntry()
             }
         } ?: error("Cannot create backup file")

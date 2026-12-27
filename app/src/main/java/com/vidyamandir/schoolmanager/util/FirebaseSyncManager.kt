@@ -107,6 +107,9 @@ object FirebaseSyncManager {
         listenList("exam_result_components", ExamResultComponent::class.java) { components ->
             dao.insertExamResultComponents(components)
         }
+        listenList("student_exam_summaries", StudentExamSummary::class.java) { summaries ->
+            dao.insertStudentExamSummaries(summaries)
+        }
 
         listenList("fee_payments", FeePayment::class.java) { payments ->
             payments.forEach { dao.recordPayment(it) }
@@ -185,6 +188,10 @@ object FirebaseSyncManager {
                 resultComponents.forEach {
                     tasks.add(rtdb.getReference("exam_result_components").child(it.id.toString()).setValue(it))
                 }
+                val summaries = dao.getAllStudentExamSummaries()
+                summaries.forEach {
+                    tasks.add(rtdb.getReference("student_exam_summaries").child(it.id.toString()).setValue(it))
+                }
 
                 val payments = dao.getAllPayments().first()
                 payments.forEach {
@@ -259,6 +266,9 @@ object FirebaseSyncManager {
 
                         val resComponents = snapshot.child("exam_result_components").children.mapNotNull { it.getValue(ExamResultComponent::class.java) }
                         if (resComponents.isNotEmpty()) dao.insertExamResultComponents(resComponents)
+
+                        val summaries = snapshot.child("student_exam_summaries").children.mapNotNull { it.getValue(StudentExamSummary::class.java) }
+                        if (summaries.isNotEmpty()) dao.insertStudentExamSummaries(summaries)
 
                         val payments = snapshot.child("fee_payments").children.mapNotNull { it.getValue(FeePayment::class.java) }
                         payments.forEach { dao.recordPayment(it) }
