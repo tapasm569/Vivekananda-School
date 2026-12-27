@@ -114,6 +114,23 @@
                         android:hint="English, Mathematics, Science" />
                 </com.google.android.material.textfield.TextInputLayout>
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Quick-Add Subjects (Tap to Add / Remove)"
+                android:textColor="#0F3D6E"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/chipGroupClassSubjectSuggestions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                app:chipSpacingHorizontal="6dp"
+                app:chipSpacingVertical="2dp" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAddClass"
                     android:layout_width="match_parent"

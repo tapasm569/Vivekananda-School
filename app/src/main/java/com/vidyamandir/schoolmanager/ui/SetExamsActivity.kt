@@ -14,16 +14,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.room.withTransaction
-import com.google.android.material.chip.Chip
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.ExamDefinition
 import com.vidyamandir.schoolmanager.data.ExamSubject
-import com.vidyamandir.schoolmanager.data.SchoolClass
 import com.vidyamandir.schoolmanager.databinding.ActivitySetExamsBinding
 import com.vidyamandir.schoolmanager.databinding.ItemExamSubjectConfigBinding
 import com.vidyamandir.schoolmanager.databinding.ItemMonthFeeBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
-import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -84,7 +81,6 @@ class SetExamsActivity : AppCompatActivity() {
 
     private val availableClassUnits = mutableListOf<String>()
     private val availableClassSubjects = mutableMapOf<String, List<String>>()
-    private val classEntityByLabel = mutableMapOf<String, SchoolClass>()
 
     private var editingExamId: Long? = null
     private var editingExam: ExamDefinition? = null
@@ -99,7 +95,6 @@ class SetExamsActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { finish() }
 
         setupSessionYearPicker()
-        setupSuggestionChips()
         setupSubjectsRecycler()
         loadClasses()
         observeExams()
@@ -109,14 +104,6 @@ class SetExamsActivity : AppCompatActivity() {
             if (selected != null && editingExam == null) {
                 populateSubjectsForClass(selected)
             }
-        }
-
-        binding.btnLoadTemplate.setOnClickListener {
-            configuredSubjects.clear()
-            configuredSubjects.addAll(GradeCalculator.STANDARD_SCHOOL_SUBJECTS.map { buildSmartSubject(it) })
-            subjectAdapter.notifyDataSetChanged()
-            updateGrandSummary()
-            Toast.makeText(this, "Loaded all 11 standard subjects (1000 Marks)", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnAddSubject.setOnClickListener {
@@ -149,28 +136,6 @@ class SetExamsActivity : AppCompatActivity() {
                 binding.etExamName.setText("REPORT CARD $selectedAcademicYear")
                 binding.etExamDate.setText("$selectedAcademicYear-12-20")
             }
-        }
-    }
-
-    private fun setupSuggestionChips() {
-        binding.chipGroupSubjectSuggestions.removeAllViews()
-        GradeCalculator.STANDARD_SCHOOL_SUBJECTS.forEach { subjectName ->
-            val chip = Chip(this).apply {
-                text = "+ $subjectName"
-                isCheckable = false
-                textSize = 11f
-                setOnClickListener {
-                    val exists = configuredSubjects.any { it.name.trim().equals(subjectName, ignoreCase = true) }
-                    if (exists) {
-                        Toast.makeText(this@SetExamsActivity, "$subjectName already added", Toast.LENGTH_SHORT).show()
-                    } else {
-                        configuredSubjects.add(buildSmartSubject(subjectName))
-                        subjectAdapter.notifyItemInserted(configuredSubjects.size - 1)
-                        updateGrandSummary()
-                    }
-                }
-            }
-            binding.chipGroupSubjectSuggestions.addView(chip)
         }
     }
 
@@ -233,13 +198,11 @@ class SetExamsActivity : AppCompatActivity() {
             val classes = db.schoolDao().getAllClasses().first()
             availableClassUnits.clear()
             availableClassSubjects.clear()
-            classEntityByLabel.clear()
 
             for (cls in classes) {
                 for (unit in cls.getDisplayUnits()) {
                     val label = if (unit.second.isNotBlank()) "${unit.first} (Sec ${unit.second})" else unit.first
                     availableClassUnits.add(label)
-                    classEntityByLabel[label] = cls
                     availableClassSubjects[label] = cls.subjects
                         .split(",")
                         .map { it.trim() }
@@ -300,13 +263,9 @@ class SetExamsActivity : AppCompatActivity() {
             }
         }
 
-        val shouldSyncClass = binding.cbSyncToClass.isChecked
-        val matchedClassEntity = classEntityByLabel[selectedClass]
-
         lifecycleScope.launch {
             try {
                 var subjectsLocked = false
-                var updatedClassForSync: SchoolClass? = null
 
                 withContext(Dispatchers.IO) {
                     db.withTransaction {
@@ -315,15 +274,6 @@ class SetExamsActivity : AppCompatActivity() {
 
                         check(duplicate == null || duplicate.id == editingExamId) {
                             "An exam with this title already exists for this class and session"
-                        }
-
-                        if (shouldSyncClass && matchedClassEntity != null) {
-                            val csv = names.joinToString(", ")
-                            if (matchedClassEntity.subjects != csv) {
-                                val updated = matchedClassEntity.copy(subjects = csv)
-                                dao.updateClass(updated)
-                                updatedClassForSync = updated
-                            }
                         }
 
                         if (oldExam != null) {
@@ -380,12 +330,6 @@ class SetExamsActivity : AppCompatActivity() {
 
                         dao.insertExamSubjects(subjects)
                     }
-                }
-
-                updatedClassForSync?.let { cls ->
-                    FirebaseSyncManager.syncClass(cls)
-                    availableClassSubjects[selectedClass] = names
-                    classEntityByLabel[selectedClass] = cls
                 }
 
                 editingExamId = null

@@ -9,12 +9,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.chip.Chip
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.SchoolClass
 import com.vidyamandir.schoolmanager.databinding.ActivityClassManagementBinding
 import com.vidyamandir.schoolmanager.databinding.ItemMonthFeeBinding
+import com.vidyamandir.schoolmanager.domain.GradeCalculator
+import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -24,6 +26,7 @@ class ClassManagementActivity : AppCompatActivity() {
     private lateinit var db: AppDatabase
     private var editingClassId: Long? = null
     private var classList: List<SchoolClass> = emptyList()
+    private val subjectChips = mutableListOf<Pair<String, Chip>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,8 +41,74 @@ class ClassManagementActivity : AppCompatActivity() {
             binding.tilSections.visibility = if (checked) View.VISIBLE else View.GONE
         }
 
+        setupSubjectSuggestionChips()
         binding.btnAddClass.setOnClickListener { saveClass() }
         observeClasses()
+    }
+
+    private fun parseSubjectsField(): MutableList<String> {
+        return binding.etClassSubjects.text?.toString()
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.distinctBy { it.lowercase() }
+            ?.toMutableList() ?: mutableListOf()
+    }
+
+    private fun writeSubjectsField(list: List<String>) {
+        binding.etClassSubjects.setText(list.joinToString(", "))
+        syncChipsFromField()
+    }
+
+    private fun syncChipsFromField() {
+        val selectedLower = parseSubjectsField().map { it.lowercase() }.toSet()
+        subjectChips.forEach { (name, chip) ->
+            chip.isChecked = name.lowercase() in selectedLower
+        }
+    }
+
+    private fun setupSubjectSuggestionChips() {
+        val group = binding.chipGroupClassSubjectSuggestions
+        group.removeAllViews()
+        subjectChips.clear()
+
+        val allChip = Chip(this).apply {
+            text = "+ All 11"
+            isCheckable = false
+            textSize = 11f
+            setOnClickListener {
+                val current = parseSubjectsField()
+                val existingLower = current.map { it.lowercase() }.toMutableSet()
+                GradeCalculator.STANDARD_SCHOOL_SUBJECTS.forEach { sub ->
+                    if (sub.lowercase() !in existingLower) {
+                        current.add(sub)
+                        existingLower.add(sub.lowercase())
+                    }
+                }
+                writeSubjectsField(current)
+            }
+        }
+        group.addView(allChip)
+
+        GradeCalculator.STANDARD_SCHOOL_SUBJECTS.forEach { subjectName ->
+            val chip = Chip(this).apply {
+                text = subjectName
+                isCheckable = true
+                textSize = 11f
+                setOnClickListener {
+                    val current = parseSubjectsField()
+                    val existingIdx = current.indexOfFirst { it.equals(subjectName, ignoreCase = true) }
+                    if (existingIdx >= 0) {
+                        current.removeAt(existingIdx)
+                    } else {
+                        current.add(subjectName)
+                    }
+                    writeSubjectsField(current)
+                }
+            }
+            subjectChips.add(subjectName to chip)
+            group.addView(chip)
+        }
     }
 
     private fun saveClass() {
@@ -50,12 +119,7 @@ class ClassManagementActivity : AppCompatActivity() {
             binding.etSections.text?.toString()?.trim().orEmpty()
         } else ""
 
-        val subjects = binding.etClassSubjects.text?.toString()
-            ?.split(",")
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?.distinctBy { it.lowercase() }
-            ?.joinToString(",") ?: ""
+        val subjects = parseSubjectsField().joinToString(",")
 
         if (name.isBlank() || fee == null || !fee.isFinite() || fee < 0) {
             Toast.makeText(this, "Enter a valid class name and monthly fee", Toast.LENGTH_SHORT).show()
@@ -74,8 +138,10 @@ class ClassManagementActivity : AppCompatActivity() {
                 }
 
                 if (existing != null && existing.id != editingClassId) {
-                    Toast.makeText(this@ClassManagementActivity,
-                        "This class name already exists", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this@ClassManagementActivity,
+                        "This class name already exists", Toast.LENGTH_SHORT
+                    ).show()
                     return@launch
                 }
 
@@ -89,13 +155,16 @@ class ClassManagementActivity : AppCompatActivity() {
                     subjects = subjects
                 )
 
-                withContext(Dispatchers.IO) {
+                val savedClass = withContext(Dispatchers.IO) {
                     if (editingClassId == null) {
-                        db.schoolDao().insertClass(schoolClass)
+                        val newId = db.schoolDao().insertClass(schoolClass)
+                        schoolClass.copy(id = newId)
                     } else {
                         db.schoolDao().updateClass(schoolClass)
+                        schoolClass
                     }
                 }
+                FirebaseSyncManager.syncClass(savedClass)
 
                 val message = if (editingClassId == null) {
                     "Class registered successfully"
@@ -104,12 +173,13 @@ class ClassManagementActivity : AppCompatActivity() {
                 }
 
                 clearForm()
-                Toast.makeText(this@ClassManagementActivity,
-                    message, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@ClassManagementActivity, message, Toast.LENGTH_SHORT).show()
 
             } catch (e: Exception) {
-                Toast.makeText(this@ClassManagementActivity,
-                    "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this@ClassManagementActivity,
+                    "Error: ${e.message}", Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -121,6 +191,7 @@ class ClassManagementActivity : AppCompatActivity() {
         binding.cbDivideSection.isChecked = cls.hasSections
         binding.etSections.setText(cls.sections)
         binding.etClassSubjects.setText(cls.subjects)
+        syncChipsFromField()
         binding.btnAddClass.text = "Update Class"
         binding.etClassName.requestFocus()
     }
@@ -132,6 +203,7 @@ class ClassManagementActivity : AppCompatActivity() {
         binding.etSections.text?.clear()
         binding.etClassSubjects.text?.clear()
         binding.cbDivideSection.isChecked = false
+        syncChipsFromField()
         binding.btnAddClass.text = "Save & Register Class"
     }
 
