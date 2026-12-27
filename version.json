@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
-  "apkUrl": "https://github.com/tapasm569/Vivekananda-School/releases/download/v1.3/Vivekananda-Vidyamandir-v1.3.apk",
-  "releaseNotes": "Release v1.3 (v1.2) - Signed release build for seamless in-app updates.",
+  "versionCode": 5,
+  "versionName": "1.4",
+  "apkUrl": "https://github.com/tapasm569/Vivekananda-School/releases/download/v1.4/Vivekananda-Vidyamandir-v1.4.apk",
+  "releaseNotes": "Release v1.4 (v1.4) - Signed release build for seamless in-app updates.",
   "forceUpdate": false
 }
