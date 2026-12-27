@@ -24,15 +24,29 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Decode Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ERROR: KEYSTORE_BASE64 secret is missing in GitHub repository secrets!"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > app/release.jks
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build APK
-        run: ./gradlew assembleDebug --no-daemon -x test -x lint
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon -x test -x lint
 
       - name: Rename APK for Release
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "Vivekananda-Vidyamandir-${{ github.ref_name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "Vivekananda-Vidyamandir-${{ github.ref_name }}.apk"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -58,7 +72,7 @@ jobs:
               "versionCode": v_code,
               "versionName": v_name,
               "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/Vivekananda-Vidyamandir-{tag}.apk",
-              "releaseNotes": f"Release {tag} (v{v_name}) - Bug fixes and improvements.",
+              "releaseNotes": f"Release {tag} (v{v_name}) - Signed release build for seamless in-app updates.",
               "forceUpdate": False
           }
           with open("version.json", "w") as f:
