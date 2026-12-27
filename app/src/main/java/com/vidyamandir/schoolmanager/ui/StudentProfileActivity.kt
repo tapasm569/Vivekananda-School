@@ -171,7 +171,8 @@ class StudentProfileActivity : AppCompatActivity() {
         addField("phone", "Parent Phone", InputType.TYPE_CLASS_PHONE)
         addField("address", "Address", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
         addField("fee", "Monthly Fee", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addField("month", "Admission Month", InputType.TYPE_CLASS_NUMBER)
+        addField("year", "Academic Session (Year)", InputType.TYPE_CLASS_NUMBER)
+        addField("month", "Admission Month (1-12)", InputType.TYPE_CLASS_NUMBER)
 
         detailsCard.addView(detailLayout)
         content.addView(detailsCard, LinearLayout.LayoutParams(-1, -2).apply {
@@ -237,6 +238,7 @@ class StudentProfileActivity : AppCompatActivity() {
             fields["phone"]?.setText(result.parentPhone)
             fields["address"]?.setText(result.address)
             fields["fee"]?.setText(result.monthlyFee.toString())
+            fields["year"]?.setText(result.admissionYear.toString())
             fields["month"]?.setText(result.admissionMonth.toString())
         }
     }
@@ -263,6 +265,7 @@ class StudentProfileActivity : AppCompatActivity() {
         val phone = value("phone")
         val fee = value("fee").toDoubleOrNull()
         val roll = value("roll").toIntOrNull()
+        val year = value("year").toIntOrNull() ?: old.admissionYear
         val month = value("month").toIntOrNull()
 
         if (name.isBlank() || phone.isBlank() || fee == null ||
@@ -281,6 +284,7 @@ class StudentProfileActivity : AppCompatActivity() {
             parentPhone = phone,
             address = value("address"),
             monthlyFee = fee,
+            admissionYear = year,
             admissionMonth = month
         )
 

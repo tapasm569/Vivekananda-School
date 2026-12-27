@@ -55,6 +55,8 @@ data class Student(
     val address: String = "",
     val photoUri: String? = null,
     val admissionMonth: Int = 1,
+    @androidx.room.ColumnInfo(defaultValue = "2026")
+    val admissionYear: Int = 2026,
     val monthlyFee: Double = 0.0,
     val isActive: Boolean = true
 ) {

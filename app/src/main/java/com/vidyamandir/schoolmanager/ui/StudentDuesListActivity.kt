@@ -52,7 +52,9 @@ class StudentDuesListActivity : AppCompatActivity() {
             val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
             val displayList = mutableListOf<StudentDueEntry>()
 
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             for (student in students) {
+                if (student.admissionYear > currentYear) continue
                 val payments = db.schoolDao().getAllStudentPayments(student.id).first()
                 val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
                 val statuses = FeeCalculator.calculateDueMonthsWithAmounts(

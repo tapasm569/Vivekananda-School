@@ -34,6 +34,14 @@ class AddStudentActivity : AppCompatActivity() {
     private var base64PhotoData: String? = null
     private val classUnitOptions = mutableListOf<ClassUnitOption>()
 
+    private val monthNames = listOf(
+        "January", "February", "March", "April",
+        "May", "June", "July", "August",
+        "September", "October", "November", "December"
+    )
+    private var selectedAdmissionYear = Calendar.getInstance().get(Calendar.YEAR)
+    private var selectedAdmissionMonth = Calendar.getInstance().get(Calendar.MONTH) + 1
+
     private val pickImageLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -57,6 +65,7 @@ class AddStudentActivity : AppCompatActivity() {
         db = AppDatabase.getDatabase(this, lifecycleScope)
         binding.toolbar.setNavigationOnClickListener { finish() }
 
+        setupSessionPickers()
         loadClasses()
 
         binding.ivStudentPhoto.setOnClickListener {
@@ -69,6 +78,42 @@ class AddStudentActivity : AppCompatActivity() {
 
         binding.btnSaveStudent.setOnClickListener {
             saveStudent()
+        }
+    }
+
+    private fun setupSessionPickers() {
+        val cal = Calendar.getInstance()
+        val currentYear = cal.get(Calendar.YEAR)
+        val currentMonth = cal.get(Calendar.MONTH) + 1
+
+        val years = listOf(currentYear, currentYear + 1)
+        val yearLabels = years.map { it.toString() }
+
+        binding.actvAdmissionYear.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, yearLabels)
+        )
+        binding.actvAdmissionMonth.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, monthNames)
+        )
+
+        selectedAdmissionYear = currentYear
+        selectedAdmissionMonth = currentMonth
+        binding.actvAdmissionYear.setText(selectedAdmissionYear.toString(), false)
+        binding.actvAdmissionMonth.setText(monthNames[selectedAdmissionMonth - 1], false)
+
+        binding.actvAdmissionYear.setOnItemClickListener { _, _, position, _ ->
+            selectedAdmissionYear = years[position]
+            if (selectedAdmissionYear > currentYear) {
+                selectedAdmissionMonth = 1
+                binding.actvAdmissionMonth.setText(monthNames[0], false)
+            } else {
+                selectedAdmissionMonth = currentMonth
+                binding.actvAdmissionMonth.setText(monthNames[currentMonth - 1], false)
+            }
+        }
+
+        binding.actvAdmissionMonth.setOnItemClickListener { _, _, position, _ ->
+            selectedAdmissionMonth = position + 1
         }
     }
 
@@ -119,7 +164,6 @@ class AddStudentActivity : AppCompatActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             val admissionNo = "VV-${System.currentTimeMillis().toString().takeLast(5)}"
-            val admissionMonth = Calendar.getInstance().get(Calendar.MONTH) + 1
 
             val student = Student(
                 admissionNo = admissionNo,
@@ -132,18 +176,21 @@ class AddStudentActivity : AppCompatActivity() {
                 parentPhone = phone,
                 address = address,
                 photoUri = base64PhotoData,
-                admissionMonth = admissionMonth,
+                admissionMonth = selectedAdmissionMonth,
+                admissionYear = selectedAdmissionYear,
                 monthlyFee = matchedUnit.fee
             )
 
             val insertedId = db.schoolDao().insertStudent(student)
             val savedStudent = student.copy(id = insertedId)
-
-            // Direct sync to Firebase Realtime Database
             FirebaseSyncManager.syncStudent(savedStudent)
 
             withContext(Dispatchers.Main) {
-                Toast.makeText(this@AddStudentActivity, "Student enrolled and synced to cloud!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@AddStudentActivity,
+                    "Enrolled for Session $selectedAdmissionYear (${monthNames[selectedAdmissionMonth - 1]}) & synced!",
+                    Toast.LENGTH_LONG
+                ).show()
                 finish()
             }
         }

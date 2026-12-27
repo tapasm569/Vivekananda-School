@@ -99,7 +99,9 @@ class DashboardFragment : Fragment() {
             var due = 0
             var paid = 0
 
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             for (student in students) {
+                if (student.admissionYear > currentYear) continue
                 val payments = db.schoolDao().getAllStudentPayments(student.id).first()
                 val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
                 val outstanding = FeeCalculator.calculateDueMonthsWithAmounts(
