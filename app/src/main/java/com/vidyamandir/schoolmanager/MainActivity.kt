@@ -1180,8 +1180,7 @@ private fun showExamSelection(
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
-    private fun setupViewPagerWithBottomNav()
-        AppUpdateChecker.checkForUpdate(this, lifecycleScope, showUpToDateToast = false) {
+    private fun setupViewPagerWithBottomNav() {
         val pagerAdapter = object : FragmentStateAdapter(this) {
             override fun getItemCount(): Int = 4
 
