@@ -16,10 +16,8 @@ import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.databinding.FragmentSearchBinding
 import com.vidyamandir.schoolmanager.databinding.ItemStudentCardBinding
 import com.vidyamandir.schoolmanager.util.ImageHelper
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class SearchFragment : Fragment() {
 
@@ -47,6 +45,13 @@ class SearchFragment : Fragment() {
         })
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (_binding != null) {
+            filter(binding.etSearchInput.text?.toString()?.trim().orEmpty())
+        }
+    }
+
     private fun loadStudents() {
         viewLifecycleOwner.lifecycleScope.launch {
             db.schoolDao().getAllActiveStudents().collect { list ->
@@ -57,6 +62,27 @@ class SearchFragment : Fragment() {
     }
 
     private fun filter(query: String) {
+        val ctx = context ?: return
+        val canViewStudents = RoleGuard.hasAnyPermission(
+            ctx,
+            RoleGuard.PERM_STUDENTS,
+            RoleGuard.PERM_COLLECT_FEE,
+            RoleGuard.PERM_DUES_PAID,
+            RoleGuard.PERM_WHATSAPP
+        )
+        if (!canViewStudents) {
+            binding.etSearchInput.isEnabled = false
+            binding.etSearchInput.hint = "Student search not permitted by Admin"
+            binding.rvSearchResults.adapter = SearchAdapter(emptyList(), false, false, false, false)
+            return
+        }
+        binding.etSearchInput.isEnabled = true
+
+        val canProfile = RoleGuard.hasPermission(ctx, RoleGuard.PERM_STUDENTS)
+        val canCollect = RoleGuard.hasPermission(ctx, RoleGuard.PERM_COLLECT_FEE)
+        val canReceipts = RoleGuard.hasAnyPermission(ctx, RoleGuard.PERM_COLLECT_FEE, RoleGuard.PERM_DUES_PAID, RoleGuard.PERM_STUDENTS)
+        val canWhatsApp = RoleGuard.hasPermission(ctx, RoleGuard.PERM_WHATSAPP)
+
         val filtered = allStudents.filter { s ->
             query.isEmpty() ||
                 s.fullName.contains(query, true) ||
@@ -66,7 +92,7 @@ class SearchFragment : Fragment() {
                 s.parentPhone.contains(query)
         }
 
-        binding.rvSearchResults.adapter = SearchAdapter(filtered)
+        binding.rvSearchResults.adapter = SearchAdapter(filtered, canProfile, canCollect, canReceipts, canWhatsApp)
     }
 
     override fun onDestroyView() {
@@ -74,8 +100,13 @@ class SearchFragment : Fragment() {
         _binding = null
     }
 
-    class SearchAdapter(private val list: List<Student>) :
-        RecyclerView.Adapter<SearchAdapter.ViewHolder>() {
+    class SearchAdapter(
+        private val list: List<Student>,
+        private val canProfile: Boolean,
+        private val canCollect: Boolean,
+        private val canReceipts: Boolean,
+        private val canWhatsApp: Boolean
+    ) : RecyclerView.Adapter<SearchAdapter.ViewHolder>() {
 
         class ViewHolder(val b: ItemStudentCardBinding) : RecyclerView.ViewHolder(b.root)
 
@@ -96,21 +127,25 @@ class SearchFragment : Fragment() {
             ImageHelper.loadProfilePhoto(s.photoUri, holder.b.ivStudentAvatar, android.R.drawable.sym_def_app_icon)
 
             holder.b.root.setOnClickListener {
-                StudentCardActions.openProfile(context, s)
+                if (canProfile) StudentCardActions.openProfile(context, s)
             }
+            holder.b.btnStudentWhatsApp.visibility = if (canWhatsApp) View.VISIBLE else View.GONE
             holder.b.btnStudentWhatsApp.setOnClickListener {
                 StudentCardActions.whatsapp(context, s)
             }
             holder.b.btnStudentCall.setOnClickListener {
                 StudentCardActions.call(context, s)
             }
-            holder.b.btnCollectDue.visibility = View.VISIBLE
+            holder.b.btnCollectDue.visibility = if (canCollect) View.VISIBLE else View.GONE
             holder.b.btnCollectDue.setOnClickListener {
                 StudentCardActions.collect(context, s)
             }
+            holder.b.btnStudentReceipts.visibility = if (canReceipts) View.VISIBLE else View.GONE
             holder.b.btnStudentReceipts.setOnClickListener {
-                context.startActivity(Intent(context, StudentReceiptHistoryActivity::class.java)
-                    .putExtra("STUDENT_ID", s.id))
+                context.startActivity(
+                    Intent(context, StudentReceiptHistoryActivity::class.java)
+                        .putExtra("STUDENT_ID", s.id)
+                )
             }
         }
 

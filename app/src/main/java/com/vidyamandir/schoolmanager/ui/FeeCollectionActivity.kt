@@ -47,7 +47,7 @@ class FeeCollectionActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_COLLECT_FEE)) return
 
         binding = ActivityFeeCounterBinding.inflate(layoutInflater)
         setContentView(binding.root)

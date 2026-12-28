@@ -33,7 +33,7 @@ class ClassManagementActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_CLASSES)) return
         binding = ActivityClassManagementBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

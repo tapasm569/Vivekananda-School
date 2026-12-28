@@ -120,17 +120,14 @@ class ResultPublishActivity : AppCompatActivity() {
         db = AppDatabase.getDatabase(this, lifecycleScope)
         binding.toolbar.setNavigationOnClickListener { finish() }
 
-        val currentRole = RoleGuard.getRole(this)
-        if (currentRole == null) {
-            startActivity(Intent(this, LoginActivity::class.java))
-            finish()
-            return
-        }
-        userRole = currentRole
-        loggedInTeacherName = if (userRole == RoleGuard.ROLE_ADMIN) "Admin" else RoleGuard.getTeacherName(this)
-        if (userRole != RoleGuard.ROLE_ADMIN) {
-            binding.toolbar.title = "Submit 3-Term Marks (Teacher)"
-            binding.btnGeneratePdf.visibility = View.GONE
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_PUBLISH_RESULT)) return
+        userRole = RoleGuard.getRole(this) ?: RoleGuard.ROLE_ADMIN
+        loggedInTeacherName = if (RoleGuard.isAdmin(this)) "Admin" else RoleGuard.getTeacherName(this)
+        val canExportPdf = RoleGuard.hasPermission(this, RoleGuard.PERM_EXPORT_MARKSHEET)
+        val canAutoApprove = RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)
+        binding.btnGeneratePdf.visibility = if (canExportPdf) View.VISIBLE else View.GONE
+        if (!canAutoApprove) {
+            binding.toolbar.title = "Submit 3-Term Marks"
             binding.btnSaveMarks.text = "Submit"
             binding.btnSaveAndNext.text = "Submit & Next"
         }
@@ -369,7 +366,7 @@ class ResultPublishActivity : AppCompatActivity() {
 
         binding.btnSaveMarks.setOnClickListener {
             saveCurrentStudentMarks {
-                val msg = if (userRole == "ADMIN") "Saved & Approved!" else "Submitted for Admin approval!"
+                val msg = if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) "Saved & Approved!" else "Submitted for Admin approval!"
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }
@@ -417,7 +414,7 @@ class ResultPublishActivity : AppCompatActivity() {
             return
         }
 
-        val status = if (userRole == "ADMIN") "APPROVED" else "PENDING"
+        val status = if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) "APPROVED" else "PENDING"
         val progress = binding.etProgress.text?.toString()?.trim().orEmpty()
         val attendance = binding.etAttendance.text?.toString()?.trim().orEmpty().ifBlank { "Regular" }
         val character = binding.etCharacter.text?.toString()?.trim().orEmpty().ifBlank { "Good" }
@@ -466,7 +463,7 @@ class ResultPublishActivity : AppCompatActivity() {
                             practicalMarks = 0,
                             grade = GradeCalculator.calculate(total, row.fullMarks).grade,
                             submittedByTeacher = loggedInTeacherName,
-                            approvalStatus = if (userRole == "ADMIN") "APPROVED" else (existing?.approvalStatus ?: status),
+                            approvalStatus = if (RoleGuard.hasPermission(this@ResultPublishActivity, RoleGuard.PERM_APPROVE_MARKSHEET)) "APPROVED" else (existing?.approvalStatus ?: status),
                             passMarks = row.passMarks,
                             term1Marks = t1,
                             term2Marks = t2,

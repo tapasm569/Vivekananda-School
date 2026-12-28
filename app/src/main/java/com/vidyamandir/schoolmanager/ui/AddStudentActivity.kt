@@ -61,7 +61,7 @@ class AddStudentActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_STUDENTS)) return
         binding = ActivityAddStudentBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

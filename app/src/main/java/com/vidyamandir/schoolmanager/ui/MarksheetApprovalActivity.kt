@@ -34,7 +34,7 @@ class MarksheetApprovalActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) return
         binding = ActivityStudentManagementBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

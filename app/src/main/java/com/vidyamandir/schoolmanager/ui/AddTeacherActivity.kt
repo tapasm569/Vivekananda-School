@@ -1,11 +1,13 @@
 package com.vidyamandir.schoolmanager.ui
 
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Teacher
 import com.vidyamandir.schoolmanager.databinding.ActivityAddTeacherBinding
@@ -23,6 +25,7 @@ class AddTeacherActivity : AppCompatActivity() {
     private lateinit var binding: ActivityAddTeacherBinding
     private lateinit var db: AppDatabase
     private var base64PhotoData: String? = null
+    private val permissionBoxes = mutableListOf<Pair<String, MaterialCheckBox>>()
 
     private val pickImageLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -49,6 +52,8 @@ class AddTeacherActivity : AppCompatActivity() {
         db = AppDatabase.getDatabase(this, lifecycleScope)
         binding.toolbar.setNavigationOnClickListener { finish() }
 
+        setupPermissionCheckboxes()
+
         binding.ivTeacherPhoto.setOnClickListener {
             pickImageLauncher.launch("image/*")
         }
@@ -62,6 +67,29 @@ class AddTeacherActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupPermissionCheckboxes() {
+        binding.llPermissionsContainer.removeAllViews()
+        permissionBoxes.clear()
+
+        RoleGuard.ALL_PERMISSIONS.forEach { opt ->
+            val cb = MaterialCheckBox(this).apply {
+                text = opt.label
+                textSize = 13f
+                setTextColor(Color.parseColor("#1E293B"))
+                isChecked = (opt.key == RoleGuard.PERM_PUBLISH_RESULT)
+            }
+            permissionBoxes.add(opt.key to cb)
+            binding.llPermissionsContainer.addView(cb)
+        }
+
+        binding.btnToggleAllPerms.setOnClickListener {
+            val allChecked = permissionBoxes.all { it.second.isChecked }
+            val nextState = !allChecked
+            permissionBoxes.forEach { it.second.isChecked = nextState }
+            binding.btnToggleAllPerms.text = if (nextState) "Clear All" else "Select All"
+        }
+    }
+
     private fun saveTeacher() {
         val name = binding.etTeacherName.text?.toString()?.trim() ?: ""
         val phone = binding.etTeacherPhone.text?.toString()?.trim() ?: ""
@@ -69,6 +97,12 @@ class AddTeacherActivity : AppCompatActivity() {
 
         if (name.isEmpty() || phone.isEmpty() || password.length < 4) {
             Toast.makeText(this, "Enter Name, Contact Number, and Password (min 4 chars)", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val selectedPerms = permissionBoxes.filter { it.second.isChecked }.map { it.first }
+        if (selectedPerms.isEmpty()) {
+            Toast.makeText(this, "Please select at least one allowed option for this teacher", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -91,7 +125,8 @@ class AddTeacherActivity : AppCompatActivity() {
                 name = name,
                 phone = phone,
                 password = PasswordHelper.hash(password),
-                photoUri = base64PhotoData
+                photoUri = base64PhotoData,
+                permissions = selectedPerms.joinToString(",")
             )
             val insertedId = db.schoolDao().insertTeacher(teacher)
             val savedTeacher = teacher.copy(id = insertedId)
@@ -99,7 +134,11 @@ class AddTeacherActivity : AppCompatActivity() {
             FirebaseSyncManager.syncTeacher(savedTeacher)
 
             withContext(Dispatchers.Main) {
-                Toast.makeText(this@AddTeacherActivity, "Teacher registered and synced to cloud!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@AddTeacherActivity,
+                    "Teacher registered with ${selectedPerms.size} allowed option(s)!",
+                    Toast.LENGTH_SHORT
+                ).show()
                 finish()
             }
         }

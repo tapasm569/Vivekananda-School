@@ -68,7 +68,7 @@ class StudentReceiptHistoryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requireAnyPermission(this, RoleGuard.PERM_COLLECT_FEE, RoleGuard.PERM_DUES_PAID, RoleGuard.PERM_TRACK_PAYMENT, RoleGuard.PERM_STUDENTS)) return
 
         db = AppDatabase.getDatabase(this, lifecycleScope)
 

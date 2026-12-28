@@ -91,7 +91,7 @@ class SetExamsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_SET_EXAMS)) return
         binding = ActivitySetExamsBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

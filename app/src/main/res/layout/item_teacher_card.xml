@@ -60,9 +60,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Password: Protected"
-                    android:textSize="11sp"
-                    android:textColor="#0F3D6E" />
+                    android:text="Access: Marks Entry"
+                    android:textSize="11.5sp"
+                    android:textColor="#0D9488"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <TextView
@@ -85,12 +86,28 @@
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnEditTeacherRole"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="Edit Role"
+                android:textSize="11sp"
+                app:backgroundTint="#ECFDF5"
+                android:textColor="#047857"
+                app:cornerRadius="8dp" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnResetTeacherPass"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:layout_marginEnd="8dp"
-                android:text="Reset Password"
+                android:layout_marginEnd="6dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="Reset Pass"
                 android:textSize="11sp"
                 app:backgroundTint="#EFF6FF"
                 android:textColor="#0F3D6E"
@@ -101,6 +118,8 @@
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
                 android:text="Delete"
                 android:textSize="11sp"
                 app:backgroundTint="#FEE2E2"

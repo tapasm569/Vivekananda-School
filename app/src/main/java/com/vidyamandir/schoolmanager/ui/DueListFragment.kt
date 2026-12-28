@@ -9,11 +9,12 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.vidyamandir.schoolmanager.data.AppDatabase
-import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.databinding.FragmentDueListBinding
 import com.vidyamandir.schoolmanager.databinding.ItemStudentCardBinding
+import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.util.ImageHelper
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -49,6 +50,20 @@ class DueListFragment : Fragment() {
     }
 
     private fun loadDues() {
+        val ctx = context ?: return
+        if (!RoleGuard.hasPermission(ctx, RoleGuard.PERM_DUES_PAID)) {
+            if (_binding != null) {
+                binding.tvTotalDueHeader.text = "Restricted"
+                binding.tvDueStudentCount.text = "No Access"
+                binding.rvDueList.adapter = DueAdapter(emptyList(), false, false, false) {}
+            }
+            return
+        }
+
+        val canCollect = RoleGuard.hasPermission(ctx, RoleGuard.PERM_COLLECT_FEE)
+        val canProfile = RoleGuard.hasPermission(ctx, RoleGuard.PERM_STUDENTS)
+        val canWhatsApp = RoleGuard.hasPermission(ctx, RoleGuard.PERM_WHATSAPP)
+
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val students = db.schoolDao().getAllActiveStudents().first()
             val paymentsByStudent = db.schoolDao().getAllPayments().first().groupBy { it.studentId }
@@ -84,7 +99,7 @@ class DueListFragment : Fragment() {
                 if (_binding != null) {
                     binding.tvTotalDueHeader.text = "₹${String.format("%.2f", grandTotalDue)}"
                     binding.tvDueStudentCount.text = "${dueList.size} Students"
-                    binding.rvDueList.adapter = DueAdapter(dueList) { student ->
+                    binding.rvDueList.adapter = DueAdapter(dueList, canCollect, canProfile, canWhatsApp) { student ->
                         StudentReceiptActions.show(
                             requireContext(), requireActivity(),
                             viewLifecycleOwner.lifecycleScope, db, student
@@ -102,6 +117,9 @@ class DueListFragment : Fragment() {
 
     class DueAdapter(
         private val list: List<DueStudentCardItem>,
+        private val canCollect: Boolean,
+        private val canProfile: Boolean,
+        private val canWhatsApp: Boolean,
         private val onReceiptsClick: (Student) -> Unit
     ) : RecyclerView.Adapter<DueAdapter.ViewHolder>() {
 
@@ -125,10 +143,13 @@ class DueListFragment : Fragment() {
 
             ImageHelper.loadProfilePhoto(s.photoUri, holder.b.ivStudentAvatar, android.R.drawable.sym_def_app_icon)
 
-            holder.b.root.setOnClickListener { StudentCardActions.openProfile(holder.itemView.context, s) }
+            holder.b.root.setOnClickListener {
+                if (canProfile) StudentCardActions.openProfile(holder.itemView.context, s)
+            }
+            holder.b.btnStudentWhatsApp.visibility = if (canWhatsApp) View.VISIBLE else View.GONE
             holder.b.btnStudentWhatsApp.setOnClickListener { StudentCardActions.whatsapp(holder.itemView.context, s) }
             holder.b.btnStudentCall.setOnClickListener { StudentCardActions.call(holder.itemView.context, s) }
-            holder.b.btnCollectDue.visibility = View.VISIBLE
+            holder.b.btnCollectDue.visibility = if (canCollect) View.VISIBLE else View.GONE
             holder.b.btnCollectDue.setOnClickListener { StudentCardActions.collect(holder.itemView.context, s) }
             holder.b.btnStudentReceipts.visibility = View.VISIBLE
             holder.b.btnStudentReceipts.setOnClickListener { onReceiptsClick(s) }

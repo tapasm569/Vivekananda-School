@@ -179,6 +179,7 @@ object FirebaseSyncManager {
                     teachers.forEach { dao.insertTeacher(it) }
                     dao.deleteTeachersNotIn(teachers.map { it.id })
                 }
+                RoleGuard.syncActiveTeacherFromList(appContext, teachers)
             }
         }
 

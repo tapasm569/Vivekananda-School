@@ -4,19 +4,20 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.fragment.app.Fragment
-import androidx.appcompat.app.AlertDialog
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.vidyamandir.schoolmanager.data.AppDatabase
-import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.databinding.FragmentPaidListBinding
 import com.vidyamandir.schoolmanager.databinding.ItemStudentCardBinding
+import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.util.ImageHelper
 import com.vidyamandir.schoolmanager.util.PaymentReceiptPdf
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import com.vidyamandir.schoolmanager.util.ThermalReceiptPrinter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -47,6 +48,19 @@ class PaidListFragment : Fragment() {
     }
 
     private fun loadPaidStudents() {
+        val ctx = context ?: return
+        if (!RoleGuard.hasPermission(ctx, RoleGuard.PERM_DUES_PAID)) {
+            if (_binding != null) {
+                binding.tvTotalPaidHeader.text = "Restricted"
+                binding.tvPaidStudentCount.text = "No Access"
+                binding.rvPaidList.adapter = PaidAdapter(emptyList(), false, false) {}
+            }
+            return
+        }
+
+        val canProfile = RoleGuard.hasPermission(ctx, RoleGuard.PERM_STUDENTS)
+        val canWhatsApp = RoleGuard.hasPermission(ctx, RoleGuard.PERM_WHATSAPP)
+
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val students = db.schoolDao().getAllActiveStudents().first()
             val allPayments = db.schoolDao().getAllPayments().first()
@@ -75,7 +89,7 @@ class PaidListFragment : Fragment() {
                 if (_binding != null) {
                     binding.tvTotalPaidHeader.text = "₹${String.format("%.2f", grandTotalPaid)}"
                     binding.tvPaidStudentCount.text = "${paidList.size} Cleared"
-                    binding.rvPaidList.adapter = PaidAdapter(paidList) { student -> openStudentReceipts(student) }
+                    binding.rvPaidList.adapter = PaidAdapter(paidList, canProfile, canWhatsApp) { student -> openStudentReceipts(student) }
                 }
             }
         }
@@ -141,6 +155,8 @@ class PaidListFragment : Fragment() {
 
     class PaidAdapter(
         private val list: List<Student>,
+        private val canProfile: Boolean,
+        private val canWhatsApp: Boolean,
         private val onReceiptsClick: (Student) -> Unit
     ) : RecyclerView.Adapter<PaidAdapter.ViewHolder>() {
 
@@ -162,7 +178,10 @@ class PaidListFragment : Fragment() {
             holder.b.tvMonthlyFeeBadge.setBackgroundColor(android.graphics.Color.parseColor("#DCFCE7"))
 
             ImageHelper.loadProfilePhoto(s.photoUri, holder.b.ivStudentAvatar, android.R.drawable.sym_def_app_icon)
-            holder.b.root.setOnClickListener { StudentCardActions.openProfile(holder.itemView.context, s) }
+            holder.b.root.setOnClickListener {
+                if (canProfile) StudentCardActions.openProfile(holder.itemView.context, s)
+            }
+            holder.b.btnStudentWhatsApp.visibility = if (canWhatsApp) View.VISIBLE else View.GONE
             holder.b.btnStudentWhatsApp.setOnClickListener { StudentCardActions.whatsapp(holder.itemView.context, s) }
             holder.b.btnStudentCall.setOnClickListener { StudentCardActions.call(holder.itemView.context, s) }
             holder.b.btnCollectDue.visibility = View.GONE

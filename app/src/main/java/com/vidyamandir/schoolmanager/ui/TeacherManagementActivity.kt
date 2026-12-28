@@ -51,11 +51,45 @@ class TeacherManagementActivity : AppCompatActivity() {
             db.schoolDao().getAllTeachers().collect { list ->
                 binding.rvTeachers.adapter = TeacherCardAdapter(
                     list = list,
+                    onEditRole = { teacher -> showEditPermissionsDialog(teacher) },
                     onResetPassword = { teacher -> showResetPasswordDialog(teacher) },
                     onDelete = { teacher -> confirmDeleteTeacher(teacher) }
                 )
             }
         }
+    }
+
+    private fun showEditPermissionsDialog(teacher: Teacher) {
+        val currentPerms = RoleGuard.parsePermissions(teacher.permissions)
+        val options = RoleGuard.ALL_PERMISSIONS
+        val labels = options.map { it.label }.toTypedArray()
+        val checked = options.map { it.key in currentPerms }.toBooleanArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit Role Access — ${teacher.name}")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save Access") { _, _ ->
+                val selectedKeys = options.indices
+                    .filter { checked[it] }
+                    .map { options[it].key }
+
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val updated = teacher.copy(permissions = selectedKeys.joinToString(","))
+                    db.schoolDao().updateTeacher(updated)
+                    FirebaseSyncManager.syncTeacher(updated)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            this@TeacherManagementActivity,
+                            "Updated ${teacher.name}'s access (${selectedKeys.size} option(s))!",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun showResetPasswordDialog(teacher: Teacher) {
@@ -126,6 +160,7 @@ class TeacherManagementActivity : AppCompatActivity() {
 
     class TeacherCardAdapter(
         private val list: List<Teacher>,
+        private val onEditRole: (Teacher) -> Unit,
         private val onResetPassword: (Teacher) -> Unit,
         private val onDelete: (Teacher) -> Unit
     ) : RecyclerView.Adapter<TeacherCardAdapter.ViewHolder>() {
@@ -141,13 +176,14 @@ class TeacherManagementActivity : AppCompatActivity() {
             val t = list[position]
             holder.binding.tvTeacherName.text = t.name
             holder.binding.tvTeacherPhone.text = "📞 ${t.phone}"
-            holder.binding.tvTeacherPassword.text = "Password: ••••••"
+            holder.binding.tvTeacherPassword.text = RoleGuard.formatPermissionsSummary(t.permissions)
 
             ImageHelper.loadProfilePhoto(
                 t.photoUri,
                 holder.binding.ivTeacherAvatar,
                 android.R.drawable.sym_def_app_icon
             )
+            holder.binding.btnEditTeacherRole.setOnClickListener { onEditRole(t) }
             holder.binding.btnResetTeacherPass.setOnClickListener { onResetPassword(t) }
             holder.binding.btnDeleteTeacher.setOnClickListener { onDelete(t) }
         }

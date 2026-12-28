@@ -36,6 +36,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
+                android:id="@+id/tvDashboardTitle"
                 android:text="Admin Dashboard"
                 android:textColor="#0F3D6E"
                 android:textSize="23sp"
@@ -45,10 +46,26 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
+                android:id="@+id/tvDashboardSubtitle"
                 android:text="Manage your school at a glance"
                 android:textColor="#64748B"
                 android:textSize="12sp"/>
         </LinearLayout>
+
+
+        <TextView
+            android:id="@+id/tvNoPermissionNotice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:background="#FEF3C7"
+            android:gravity="center"
+            android:padding="18dp"
+            android:text="No modules have been assigned to your account yet. Please contact the school Administrator."
+            android:textColor="#92400E"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <!-- COLLECT FEE -->
         <com.google.android.material.card.MaterialCardView
@@ -129,6 +146,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
+            android:id="@+id/tvSectionOverview"
             android:text="SCHOOL OVERVIEW"
             android:textColor="#475569"
             android:textSize="11sp"
@@ -283,6 +301,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:layout_marginBottom="8dp"
+            android:id="@+id/tvSectionFeeStatus"
             android:text="FEE STATUS"
             android:textColor="#475569"
             android:textSize="11sp"
@@ -405,6 +424,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:layout_marginBottom="8dp"
+            android:id="@+id/tvSectionQuickMgmt"
             android:text="QUICK MANAGEMENT"
             android:textColor="#475569"
             android:textSize="11sp"

@@ -8,6 +8,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.vidyamandir.schoolmanager.MainActivity
 import com.vidyamandir.schoolmanager.data.AppDatabase
+import com.vidyamandir.schoolmanager.data.Teacher
 import com.vidyamandir.schoolmanager.databinding.ActivityLoginBinding
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.PasswordHelper
@@ -30,17 +31,10 @@ class LoginActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        when (RoleGuard.getRole(this)) {
-            RoleGuard.ROLE_ADMIN -> {
-                startActivity(Intent(this, MainActivity::class.java))
-                finish()
-                return
-            }
-            RoleGuard.ROLE_TEACHER -> {
-                startActivity(Intent(this, TeacherPortalActivity::class.java))
-                finish()
-                return
-            }
+        if (RoleGuard.isAdmin(this) || RoleGuard.isTeacher(this)) {
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
         }
 
         binding = ActivityLoginBinding.inflate(layoutInflater)
@@ -60,28 +54,22 @@ class LoginActivity : AppCompatActivity() {
         return PasswordHelper.matches(inputPassword, stored)
     }
 
-    private suspend fun findMatchingTeacher(inputPassword: String) =
+    private suspend fun findMatchingTeacher(inputPassword: String): Teacher? =
         db.schoolDao().getAllTeachers().first().firstOrNull { teacher ->
             PasswordHelper.matches(inputPassword, teacher.password)
         }
 
     private fun completeAdminLogin() {
-        getSharedPreferences(RoleGuard.PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(RoleGuard.KEY_ROLE, RoleGuard.ROLE_ADMIN)
-            .remove(RoleGuard.KEY_TEACHER_NAME)
-            .apply()
+        RoleGuard.saveAdminSession(this)
         Toast.makeText(this, "Logged in as Administrator", Toast.LENGTH_SHORT).show()
         startActivity(Intent(this, MainActivity::class.java))
         finish()
     }
 
-    private fun completeTeacherLogin(teacherName: String) {
-        getSharedPreferences(RoleGuard.PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(RoleGuard.KEY_ROLE, RoleGuard.ROLE_TEACHER)
-            .putString(RoleGuard.KEY_TEACHER_NAME, teacherName)
-            .apply()
-        Toast.makeText(this, "Welcome Teacher $teacherName!", Toast.LENGTH_SHORT).show()
-        startActivity(Intent(this, TeacherPortalActivity::class.java))
+    private fun completeTeacherLogin(teacher: Teacher) {
+        RoleGuard.saveTeacherSession(this, teacher)
+        Toast.makeText(this, "Welcome Teacher ${teacher.name}!", Toast.LENGTH_SHORT).show()
+        startActivity(Intent(this, MainActivity::class.java))
         finish()
     }
 
@@ -114,7 +102,7 @@ class LoginActivity : AppCompatActivity() {
                     findMatchingTeacher(inputPassword)
                 }
                 if (localTeacher != null) {
-                    completeTeacherLogin(localTeacher.name)
+                    completeTeacherLogin(localTeacher)
                     return@launch
                 }
 
@@ -129,7 +117,7 @@ class LoginActivity : AppCompatActivity() {
                     findMatchingTeacher(inputPassword)
                 }
                 if (syncedTeacher != null) {
-                    completeTeacherLogin(syncedTeacher.name)
+                    completeTeacherLogin(syncedTeacher)
                     return@launch
                 }
 

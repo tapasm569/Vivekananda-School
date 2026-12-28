@@ -38,7 +38,9 @@ data class Teacher(
     val name: String = "",
     val phone: String = "",
     val password: String = "",
-    val photoUri: String? = null
+    val photoUri: String? = null,
+    @ColumnInfo(defaultValue = "'PUBLISH_RESULT'")
+    val permissions: String = "PUBLISH_RESULT"
 )
 
 @IgnoreExtraProperties

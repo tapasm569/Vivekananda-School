@@ -48,7 +48,7 @@ class WhatsAppMessageActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_WHATSAPP)) return
 
         binding = ActivityWhatsappBroadcastBinding.inflate(layoutInflater)
         setContentView(binding.root)

@@ -78,7 +78,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAdmin(this)) return
+        if (!RoleGuard.requireLoggedIn(this)) return
 
         FirebaseSyncManager.init(this)
 
@@ -99,6 +99,11 @@ class MainActivity : AppCompatActivity() {
             "school_name",
             DEFAULT_SCHOOL_NAME
         )
+        binding.topAppBar.subtitle = if (RoleGuard.isAdmin(this)) {
+            "Dhupguri, Jalpaiguri • Admin Panel"
+        } else {
+            "Teacher Panel • ${RoleGuard.getTeacherName(this)}"
+        }
     }
 
     private fun setupToolbar() {
@@ -157,16 +162,19 @@ class MainActivity : AppCompatActivity() {
             "school_name", DEFAULT_SCHOOL_NAME
         ) ?: DEFAULT_SCHOOL_NAME
 
+        val isAdminUser = RoleGuard.isAdmin(this)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(18), dp(12), dp(18))
             background = rounded(navy, 20)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                dialog.dismiss()
-                showSchoolProfileDialog()
+            isClickable = isAdminUser
+            isFocusable = isAdminUser
+            if (isAdminUser) {
+                setOnClickListener {
+                    dialog.dismiss()
+                    showSchoolProfileDialog()
+                }
             }
         }
 
@@ -192,7 +200,11 @@ class MainActivity : AppCompatActivity() {
         })
 
         heading.addView(TextView(this).apply {
-            text = "SCHOOL ADMINISTRATION  •  EDIT PROFILE"
+            text = if (isAdminUser) {
+                "SCHOOL ADMINISTRATION  •  EDIT PROFILE"
+            } else {
+                "TEACHER ACCOUNT  •  ${RoleGuard.getTeacherName(this@MainActivity).uppercase()}"
+            }
             textSize = 9f
             setTextColor(android.graphics.Color.parseColor("#D7E7F8"))
             setPadding(0, dp(5), 0, 0)
@@ -200,12 +212,14 @@ class MainActivity : AppCompatActivity() {
 
         header.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
 
-        header.addView(TextView(this).apply {
-            text = "✎"
-            textSize = 23f
-            setTextColor(android.graphics.Color.WHITE)
-            gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(dp(35), dp(45)))
+        if (isAdminUser) {
+            header.addView(TextView(this).apply {
+                text = "✎"
+                textSize = 23f
+                setTextColor(android.graphics.Color.WHITE)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(dp(35), dp(45)))
+        }
 
         root.addView(header, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = dp(20)
@@ -273,10 +287,17 @@ class MainActivity : AppCompatActivity() {
             startRestore()
         }
 
-        addMenuCardRow(grid, penalty, cloudSync)
-        addMenuCardRow(grid, cloudPull, marksheet)
-        addMenuCardRow(grid, backup, restore)
-        root.addView(grid)
+        if (isAdminUser) {
+            addMenuCardRow(grid, penalty, cloudSync)
+            addMenuCardRow(grid, cloudPull, marksheet)
+            addMenuCardRow(grid, backup, restore)
+            root.addView(grid)
+        } else if (RoleGuard.hasPermission(this, RoleGuard.PERM_EXPORT_MARKSHEET)) {
+            grid.addView(marksheet, LinearLayout.LayoutParams(-1, dp(126)).apply {
+                bottomMargin = dp(12)
+            })
+            root.addView(grid)
+        }
 
         val checkUpdate = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1195,56 +1216,72 @@ private fun showExamSelection(
         (value * resources.displayMetrics.density).toInt()
 
     private fun setupViewPagerWithBottomNav() {
+        val canSeeDues = RoleGuard.hasPermission(this, RoleGuard.PERM_DUES_PAID)
+        val canSearch = RoleGuard.hasAnyPermission(
+            this,
+            RoleGuard.PERM_STUDENTS,
+            RoleGuard.PERM_COLLECT_FEE,
+            RoleGuard.PERM_DUES_PAID,
+            RoleGuard.PERM_WHATSAPP
+        )
+
+        val visibleTabs = mutableListOf<Int>()
+        if (canSeeDues) {
+            visibleTabs.add(R.id.nav_due)
+            visibleTabs.add(R.id.nav_paid)
+        }
+        if (canSearch) {
+            visibleTabs.add(R.id.nav_search)
+        }
+        visibleTabs.add(R.id.nav_dashboard)
+
+        binding.bottomNav.menu.findItem(R.id.nav_due)?.isVisible = R.id.nav_due in visibleTabs
+        binding.bottomNav.menu.findItem(R.id.nav_paid)?.isVisible = R.id.nav_paid in visibleTabs
+        binding.bottomNav.menu.findItem(R.id.nav_search)?.isVisible = R.id.nav_search in visibleTabs
+        binding.bottomNav.menu.findItem(R.id.nav_dashboard)?.isVisible = true
+        binding.bottomNav.visibility = if (visibleTabs.size > 1) View.VISIBLE else View.GONE
+
         val pagerAdapter = object : FragmentStateAdapter(this) {
-            override fun getItemCount(): Int = 4
+            override fun getItemCount(): Int = visibleTabs.size
 
             override fun createFragment(position: Int): Fragment {
-                return when (position) {
-                    0 -> DueListFragment()
-                    1 -> PaidListFragment()
-                    2 -> SearchFragment()
-                    3 -> DashboardFragment()
+                return when (visibleTabs[position]) {
+                    R.id.nav_due -> DueListFragment()
+                    R.id.nav_paid -> PaidListFragment()
+                    R.id.nav_search -> SearchFragment()
                     else -> DashboardFragment()
                 }
             }
         }
 
         binding.viewPager.adapter = pagerAdapter
-        binding.viewPager.offscreenPageLimit = 3
+        binding.viewPager.offscreenPageLimit = visibleTabs.size.coerceAtLeast(1)
 
         binding.viewPager.registerOnPageChangeCallback(
             object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
-                    when (position) {
-                        0 -> binding.bottomNav.selectedItemId = R.id.nav_due
-                        1 -> binding.bottomNav.selectedItemId = R.id.nav_paid
-                        2 -> binding.bottomNav.selectedItemId = R.id.nav_search
-                        3 -> binding.bottomNav.selectedItemId = R.id.nav_dashboard
+                    val tabId = visibleTabs.getOrNull(position) ?: return
+                    if (binding.bottomNav.selectedItemId != tabId) {
+                        binding.bottomNav.selectedItemId = tabId
                     }
                 }
             }
         )
 
         binding.bottomNav.setOnItemSelectedListener { item ->
-            when (item.itemId) {
-                R.id.nav_due -> {
-                    binding.viewPager.setCurrentItem(0, true)
-                    true
-                }
-                R.id.nav_paid -> {
-                    binding.viewPager.setCurrentItem(1, true)
-                    true
-                }
-                R.id.nav_search -> {
-                    binding.viewPager.setCurrentItem(2, true)
-                    true
-                }
-                R.id.nav_dashboard -> {
-                    binding.viewPager.setCurrentItem(3, true)
-                    true
-                }
-                else -> false
+            val idx = visibleTabs.indexOf(item.itemId)
+            if (idx >= 0) {
+                binding.viewPager.setCurrentItem(idx, true)
+                true
+            } else {
+                false
             }
+        }
+
+        if (RoleGuard.isTeacher(this)) {
+            val dashIdx = visibleTabs.indexOf(R.id.nav_dashboard).coerceAtLeast(0)
+            binding.viewPager.setCurrentItem(dashIdx, false)
+            binding.bottomNav.selectedItemId = R.id.nav_dashboard
         }
     }
 }

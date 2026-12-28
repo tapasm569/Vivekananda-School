@@ -8,8 +8,9 @@ import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.vidyamandir.schoolmanager.data.AppDatabase
-import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.databinding.FragmentDashboardBinding
+import com.vidyamandir.schoolmanager.domain.FeeCalculator
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -31,13 +32,7 @@ class DashboardFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         db = AppDatabase.getDatabase(requireContext(), viewLifecycleOwner.lifecycleScope)
 
-        val userRole = requireContext()
-            .getSharedPreferences("vv_auth_session", android.content.Context.MODE_PRIVATE)
-            .getString("session_role", null)
-
-        binding.cardApprovedMarksheet.visibility =
-            if (userRole == "TEACHER") View.GONE else View.VISIBLE
-
+        applyRoleVisibility()
         observeStats()
         observeFeeLists()
         setupListeners()
@@ -45,8 +40,63 @@ class DashboardFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        refreshTodayPayment()
-        if (_binding != null) observeFeeLists()
+        if (_binding != null) {
+            applyRoleVisibility()
+            refreshTodayPayment()
+            observeFeeLists()
+        }
+    }
+
+    private fun applyRoleVisibility() {
+        val ctx = requireContext()
+        val isAdmin = RoleGuard.isAdmin(ctx)
+
+        if (isAdmin) {
+            binding.tvDashboardTitle.text = "Admin Dashboard"
+            binding.tvDashboardSubtitle.text = "Manage your school at a glance"
+        } else {
+            binding.tvDashboardTitle.text = "Teacher Dashboard"
+            binding.tvDashboardSubtitle.text = "Signed in as ${RoleGuard.getTeacherName(ctx)}"
+        }
+
+        val canCollect = RoleGuard.hasPermission(ctx, RoleGuard.PERM_COLLECT_FEE)
+        val canStudents = RoleGuard.hasPermission(ctx, RoleGuard.PERM_STUDENTS)
+        val canClasses = RoleGuard.hasPermission(ctx, RoleGuard.PERM_CLASSES)
+        val canTeachers = isAdmin
+        val canDuesPaid = RoleGuard.hasPermission(ctx, RoleGuard.PERM_DUES_PAID)
+        val canTrack = RoleGuard.hasPermission(ctx, RoleGuard.PERM_TRACK_PAYMENT)
+        val canApprove = RoleGuard.hasPermission(ctx, RoleGuard.PERM_APPROVE_MARKSHEET)
+        val canSetExams = RoleGuard.hasPermission(ctx, RoleGuard.PERM_SET_EXAMS)
+        val canPublish = RoleGuard.hasPermission(ctx, RoleGuard.PERM_PUBLISH_RESULT)
+        val canWhatsApp = RoleGuard.hasPermission(ctx, RoleGuard.PERM_WHATSAPP)
+
+        binding.cardCollectFee.visibility = if (canCollect) View.VISIBLE else View.GONE
+        binding.cardStudents.visibility = if (canStudents) View.VISIBLE else View.GONE
+        binding.cardClasses.visibility = if (canClasses) View.VISIBLE else View.GONE
+        binding.cardTeachers.visibility = if (canTeachers) View.VISIBLE else View.GONE
+        binding.cardDueList.visibility = if (canDuesPaid) View.VISIBLE else View.GONE
+        binding.cardPaidList.visibility = if (canDuesPaid) View.VISIBLE else View.GONE
+        binding.cardTrackPayment.visibility = if (canTrack) View.VISIBLE else View.GONE
+        binding.cardApprovedMarksheet.visibility = if (canApprove) View.VISIBLE else View.GONE
+        binding.cardSetExams.visibility = if (canSetExams) View.VISIBLE else View.GONE
+        binding.cardPublishResult.visibility = if (canPublish) View.VISIBLE else View.GONE
+        binding.cardMessage.visibility = if (canWhatsApp) View.VISIBLE else View.GONE
+
+        val hasOverview = canStudents || canClasses || canTeachers
+        binding.tvSectionOverview.visibility = if (hasOverview) View.VISIBLE else View.GONE
+        (binding.cardStudents.parent as? View)?.visibility = if (hasOverview) View.VISIBLE else View.GONE
+
+        binding.tvSectionFeeStatus.visibility = if (canDuesPaid) View.VISIBLE else View.GONE
+        (binding.cardDueList.parent as? View)?.visibility = if (canDuesPaid) View.VISIBLE else View.GONE
+
+        val hasRow1 = canTrack || canApprove
+        val hasRow2 = canSetExams || canPublish
+        binding.tvSectionQuickMgmt.visibility = if (hasRow1 || hasRow2) View.VISIBLE else View.GONE
+        (binding.cardTrackPayment.parent as? View)?.visibility = if (hasRow1) View.VISIBLE else View.GONE
+        (binding.cardSetExams.parent as? View)?.visibility = if (hasRow2) View.VISIBLE else View.GONE
+
+        val hasAnyModule = canCollect || hasOverview || canDuesPaid || hasRow1 || hasRow2 || canWhatsApp
+        binding.tvNoPermissionNotice.visibility = if (hasAnyModule) View.GONE else View.VISIBLE
     }
 
     private fun observeStats() {
@@ -76,6 +126,9 @@ class DashboardFragment : Fragment() {
     }
 
     private fun refreshTodayPayment() {
+        val ctx = context ?: return
+        if (!RoleGuard.hasPermission(ctx, RoleGuard.PERM_TRACK_PAYMENT)) return
+
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val cal = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 0)
@@ -93,6 +146,9 @@ class DashboardFragment : Fragment() {
     }
 
     private fun observeFeeLists() {
+        val ctx = context ?: return
+        if (!RoleGuard.hasPermission(ctx, RoleGuard.PERM_DUES_PAID)) return
+
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val students = db.schoolDao().getAllActiveStudents().first()
             val paymentsByStudent = db.schoolDao().getAllPayments().first().groupBy { it.studentId }
@@ -100,7 +156,7 @@ class DashboardFragment : Fragment() {
             var due = 0
             var paid = 0
 
-            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
                 val payments = paymentsByStudent[student.id].orEmpty()
