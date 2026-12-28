@@ -195,30 +195,33 @@ class SetExamsActivity : AppCompatActivity() {
     }
 
     private fun loadClasses() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val classes = db.schoolDao().getAllClasses().first()
-            availableClassUnits.clear()
-            availableClassSubjects.clear()
+        lifecycleScope.launch {
+            db.schoolDao().getAllClasses().collect { classes ->
+                val prevSelected = binding.actvClassSelect.text?.toString()?.trim().orEmpty()
+                availableClassUnits.clear()
+                availableClassSubjects.clear()
 
-            for (cls in classes) {
-                for (unit in cls.getDisplayUnits()) {
-                    val label = if (unit.second.isNotBlank()) "${unit.first} (Sec ${unit.second})" else unit.first
-                    availableClassUnits.add(label)
-                    availableClassSubjects[label] = cls.subjects
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .distinctBy { it.lowercase() }
+                for (cls in classes) {
+                    for (unit in cls.getDisplayUnits()) {
+                        val label = if (unit.second.isNotBlank()) "${unit.first} (Sec ${unit.second})" else unit.first
+                        availableClassUnits.add(label)
+                        availableClassSubjects[label] = cls.subjects
+                            .split(",")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinctBy { it.lowercase() }
+                    }
                 }
-            }
-            withContext(Dispatchers.Main) {
+
                 if (availableClassUnits.isNotEmpty()) {
                     val adapter = ArrayAdapter(this@SetExamsActivity, android.R.layout.simple_dropdown_item_1line, availableClassUnits)
                     binding.actvClassSelect.setAdapter(adapter)
-                    binding.actvClassSelect.setText(availableClassUnits[0], false)
-                    populateSubjectsForClass(availableClassUnits[0])
-                } else {
-                    configuredSubjects.clear()
+                    val target = if (prevSelected in availableClassUnits) prevSelected else availableClassUnits[0]
+                    binding.actvClassSelect.setText(target, false)
+                    if (editingExam == null && (prevSelected.isBlank() || configuredSubjects.isEmpty())) {
+                        populateSubjectsForClass(target)
+                    }
+                } else if (configuredSubjects.isEmpty()) {
                     configuredSubjects.addAll(GradeCalculator.STANDARD_SCHOOL_SUBJECTS.map { buildSmartSubject(it) })
                     subjectAdapter.notifyDataSetChanged()
                     updateGrandSummary()
@@ -281,7 +284,12 @@ class SetExamsActivity : AppCompatActivity() {
                         }
 
                         if (oldExam != null) {
-                            val resultCount = dao.countExamResults(oldExam.examName, oldExam.academicYear)
+                            val classStudentIds = dao.getAllStudents()
+                                .filter { it.displayClass.equals(oldExam.targetClass, ignoreCase = true) }
+                                .map { it.id }
+                            val resultCount = if (classStudentIds.isEmpty()) 0 else {
+                                dao.countExamResultsForStudents(oldExam.examName, oldExam.academicYear, classStudentIds)
+                            }
                             if (resultCount > 0) {
                                 val updated = oldExam.copy(examDate = examDate)
                                 dao.updateExam(updated)

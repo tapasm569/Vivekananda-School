@@ -28,7 +28,7 @@ interface SchoolDao {
     """)
     fun getPendingMarksheetCount(): Flow<Int>
 
-    // --- Classes (Safe Upsert + Delete) ---
+    // --- Classes (Safe Upsert + Delete + Sync Pruning) ---
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertClassIgnore(schoolClass: SchoolClass): Long
 
@@ -37,6 +37,12 @@ interface SchoolDao {
 
     @Delete
     suspend fun deleteClass(schoolClass: SchoolClass)
+
+    @Query("DELETE FROM classes WHERE id NOT IN (:ids)")
+    suspend fun deleteClassesNotIn(ids: List<Long>)
+
+    @Query("DELETE FROM classes")
+    suspend fun deleteAllClasses()
 
     @Transaction
     suspend fun insertClass(schoolClass: SchoolClass): Long {
@@ -84,8 +90,17 @@ interface SchoolDao {
     @Query("SELECT * FROM students WHERE isActive = 1 ORDER BY className ASC, rollNo ASC")
     fun getAllActiveStudents(): Flow<List<Student>>
 
+    @Query("SELECT * FROM students ORDER BY id ASC")
+    suspend fun getAllStudents(): List<Student>
+
     @Query("SELECT * FROM students WHERE id = :studentId LIMIT 1")
     suspend fun getStudentById(studentId: Long): Student?
+
+    @Query("SELECT * FROM students WHERE className = :className")
+    suspend fun getStudentsByClassName(className: String): List<Student>
+
+    @Query("UPDATE students SET className = :newName WHERE className = :oldName")
+    suspend fun updateStudentsClassName(oldName: String, newName: String)
 
     // --- Exams & Subjects (Safe Upsert: NEVER triggers ON DELETE CASCADE!) ---
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -126,6 +141,9 @@ interface SchoolDao {
     @Query("SELECT * FROM exams ORDER BY id DESC")
     fun getAllExams(): Flow<List<ExamDefinition>>
 
+    @Query("SELECT * FROM exams ORDER BY id DESC")
+    suspend fun getAllExamsList(): List<ExamDefinition>
+
     @Query("""
         SELECT * FROM exams
         WHERE examName = :examName
@@ -151,6 +169,12 @@ interface SchoolDao {
     @Delete
     suspend fun deleteExam(exam: ExamDefinition)
 
+    @Query("DELETE FROM exams WHERE id NOT IN (:ids)")
+    suspend fun deleteExamsNotIn(ids: List<Long>)
+
+    @Query("DELETE FROM exams")
+    suspend fun deleteAllExams()
+
     @Query("DELETE FROM exam_subjects WHERE examId = :examId")
     suspend fun deleteExamSubjects(examId: Long)
 
@@ -162,6 +186,18 @@ interface SchoolDao {
     suspend fun countExamResults(
         examName: String,
         academicYear: Int
+    ): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM exam_results
+        WHERE examName = :examName
+        AND academicYear = :academicYear
+        AND studentId IN (:studentIds)
+    """)
+    suspend fun countExamResultsForStudents(
+        examName: String,
+        academicYear: Int,
+        studentIds: List<Long>
     ): Int
 
     // --- Exam Results (Safe Upsert) ---
@@ -185,6 +221,9 @@ interface SchoolDao {
     suspend fun insertResults(results: List<ExamResult>) {
         results.forEach { insertExamResult(it) }
     }
+
+    @Query("SELECT * FROM exam_results WHERE id = :id LIMIT 1")
+    suspend fun getExamResultById(id: Long): ExamResult?
 
     @Query("""
         SELECT * FROM exam_results e

@@ -51,15 +51,19 @@ class DueListFragment : Fragment() {
     private fun loadDues() {
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val students = db.schoolDao().getAllActiveStudents().first()
+            val paymentsByStudent = db.schoolDao().getAllPayments().first().groupBy { it.studentId }
             val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
             val dueList = mutableListOf<DueStudentCardItem>()
             var grandTotalDue = 0.0
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
 
             for (student in students) {
-                val payments = db.schoolDao().getAllStudentPayments(student.id).first()
+                if (student.admissionYear > currentYear) continue
+                val payments = paymentsByStudent[student.id].orEmpty()
                 val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
+                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
                 val unpaid = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules
+                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
                 ).filter { it.isDue && !it.isPaid }
 
                 if (unpaid.isNotEmpty()) {

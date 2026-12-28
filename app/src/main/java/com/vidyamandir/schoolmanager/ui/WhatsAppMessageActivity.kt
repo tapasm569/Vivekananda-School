@@ -129,7 +129,8 @@ class WhatsAppMessageActivity : AppCompatActivity() {
                         )
                     )
 
-                    binding.actvClassFilter.setText("All Classes", false)
+                    if (selectedClass !in classes) selectedClass = "All Classes"
+                    binding.actvClassFilter.setText(selectedClass, false)
                     applyFilters()
                 }
             } catch (e: Exception) {
@@ -202,6 +203,7 @@ class WhatsAppMessageActivity : AppCompatActivity() {
 
         return when {
             digits.length == 10 -> "91$digits"
+            digits.length == 11 && digits.startsWith("0") -> "91${digits.substring(1)}"
             digits.length == 12 && digits.startsWith("91") -> digits
             else -> null
         }

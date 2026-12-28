@@ -50,16 +50,18 @@ class PaidListFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val students = db.schoolDao().getAllActiveStudents().first()
             val allPayments = db.schoolDao().getAllPayments().first()
+            val paymentsByStudent = allPayments.groupBy { it.studentId }
             val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
             val paidList = mutableListOf<Student>()
 
             val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
-                val studentPayments = db.schoolDao().getAllStudentPayments(student.id).first()
+                val studentPayments = paymentsByStudent[student.id].orEmpty()
                 val paidAmounts = FeeCalculator.parsePaidMonthAmounts(studentPayments, student.monthlyFee)
+                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(studentPayments)
                 val hasUnpaid = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules
+                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
                 ).any { it.isDue && !it.isPaid }
 
                 if (!hasUnpaid) {

@@ -29,7 +29,6 @@ object PaymentReceiptPdf {
         val directory = File(context.filesDir, "receipts").apply { mkdirs() }
         val safeName = payment.receiptNo.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val file = File(directory, "$safeName-${payment.paymentDate}.pdf")
-        if (file.exists() && file.length() > 0L) return file
 
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
@@ -51,6 +50,31 @@ object PaymentReceiptPdf {
             paint.color = color
             paint.strokeWidth = 1f
             canvas.drawLine(42f, y, 553f, y, paint)
+        }
+        fun wrappedText(value: String, x: Float, startY: Float, maxWidth: Float, lineH: Float, size: Float, color: Int, bold: Boolean): Float {
+            paint.color = color
+            paint.textSize = size
+            paint.typeface = if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            val words = value.split(" ")
+            var cur = ""
+            var y = startY
+            for (w in words) {
+                val test = if (cur.isEmpty()) w else "$cur $w"
+                if (paint.measureText(test) <= maxWidth) {
+                    cur = test
+                } else {
+                    if (cur.isNotEmpty()) {
+                        canvas.drawText(cur, x, y, paint)
+                        y += lineH
+                    }
+                    cur = w
+                }
+            }
+            if (cur.isNotEmpty()) {
+                canvas.drawText(cur, x, y, paint)
+                y += lineH
+            }
+            return y
         }
 
         paint.color = navy
@@ -77,38 +101,44 @@ object PaymentReceiptPdf {
         text(student.rollNo.toString(), 350f, 386f, 12f, ink, true)
         line(415f)
 
-        text("PAYMENT DETAILS", 42f, 452f, 12f, navy, true)
-        text("Academic Year", 42f, 486f, 10f, muted)
-        text(payment.academicYear.toString(), 200f, 486f, 10f, muted)
-        text("Fee Allocation", 42f, 520f, 10f, muted)
+        text("PAYMENT DETAILS", 42f, 450f, 12f, navy, true)
+        text("Academic Year", 42f, 480f, 10f, muted)
+        text(payment.academicYear.toString(), 200f, 480f, 10f, ink, true)
+        text("Fee Allocation", 42f, 510f, 10f, muted)
 
-        val monthsFormatted = formatPaidMonthTokens(payment.paidMonths, payment.academicYear)
-        text(monthsFormatted.ifBlank { "-" }, 200f, 520f, 10f, ink, true)
-        line(540f)
+        val monthsFormatted = formatPaidMonthTokens(payment.paidMonths, payment.academicYear, useRs = true)
+        val afterMonthsY = wrappedText(
+            monthsFormatted.ifBlank { "-" },
+            200f, 510f, 350f, 15f, 10f, ink, true
+        )
+        val dividerY = maxOf(535f, afterMonthsY + 8f)
+        line(dividerY)
 
-        text("Base Fee Received", 42f, 570f, 12f, ink)
-        text("Rs. ${"%.2f".format(Locale.US, payment.baseAmount)}", 440f, 570f, 12f, ink, true)
+        var y = dividerY + 26f
+        text("Base Fee Received", 42f, y, 12f, ink)
+        text("Rs. ${"%.2f".format(Locale.US, payment.baseAmount)}", 440f, y, 12f, ink, true)
 
-        text("Late Fine Charged", 42f, 600f, 12f, ink)
-        text("Rs. ${"%.2f".format(Locale.US, payment.lateFeeAmount)}", 440f, 600f, 12f, ink, true)
+        y += 28f
+        text("Late Fine Charged", 42f, y, 12f, ink)
+        text("Rs. ${"%.2f".format(Locale.US, payment.lateFeeAmount)}", 440f, y, 12f, ink, true)
 
         if (payment.waivedFineAmount > 0.0) {
-            text("Late Fine Concession (Waived)", 42f, 630f, 11f, android.graphics.Color.rgb(220, 38, 38))
-            text("- Rs. ${"%.2f".format(Locale.US, payment.waivedFineAmount)}", 440f, 630f, 11f, android.graphics.Color.rgb(220, 38, 38), true)
-            line(650f)
-        } else {
-            line(625f)
+            y += 28f
+            text("Late Fine Concession (Waived)", 42f, y, 11f, android.graphics.Color.rgb(220, 38, 38))
+            text("- Rs. ${"%.2f".format(Locale.US, payment.waivedFineAmount)}", 440f, y, 11f, android.graphics.Color.rgb(220, 38, 38), true)
         }
+        y += 20f
+        line(y)
 
         paint.color = 0xFFEFF6FF.toInt()
-        val cardTop = if (payment.waivedFineAmount > 0.0) 665f else 640f
-        canvas.drawRoundRect(35f, cardTop, 560f, cardTop + 70f, 12f, 12f, paint)
+        val cardTop = y + 14f
+        canvas.drawRoundRect(35f, cardTop, 560f, cardTop + 68f, 12f, 12f, paint)
         text("TOTAL AMOUNT PAID", 55f, cardTop + 30f, 12f, navy, true)
         text("Rs. ${"%.2f".format(Locale.US, payment.totalAmount)}", 365f, cardTop + 42f, 20f, green, true)
 
-        text("Payment Status: PAID", 42f, cardTop + 90f, 12f, green, true)
-        text("This is an official computer-generated receipt. Please keep it safely.", 42f, cardTop + 115f, 9f, muted)
-        text("Thank you for your payment.", 42f, cardTop + 135f, 10f, navy, true)
+        text("Payment Status: PAID", 42f, cardTop + 88f, 12f, green, true)
+        text("This is an official computer-generated receipt. Please keep it safely.", 42f, cardTop + 110f, 9f, muted)
+        text("Thank you for your payment.", 42f, cardTop + 128f, 10f, navy, true)
 
         document.finishPage(page)
         FileOutputStream(file).use { document.writeTo(it) }
@@ -117,33 +147,29 @@ object PaymentReceiptPdf {
     }
 
     fun thermalText(student: Student, payment: FeePayment): String {
-        val months = formatPaidMonthTokens(payment.paidMonths, payment.academicYear)
+        val months = formatPaidMonthTokens(payment.paidMonths, payment.academicYear, useRs = true)
         val date = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(payment.paymentDate))
-        val waiverLine = if (payment.waivedFineAmount > 0.0) "Fine Concession: -Rs. ${"%.2f".format(Locale.US, payment.waivedFineAmount)}\n" else ""
+        val waiverLine = if (payment.waivedFineAmount > 0.0) {
+            "Fine Concession: -Rs.${"%.2f".format(Locale.US, payment.waivedFineAmount)}\n"
+        } else ""
 
-        return """VIVEKANANDA VIDYAMANDIR
-Dhupguri, Jalpaiguri
-FEE PAYMENT RECEIPT
---------------------------------
-Receipt No: ${payment.receiptNo}
+        return """Receipt No: ${payment.receiptNo}
 Date: $date
 Student: ${student.fullName}
 Admission No: ${student.admissionNo}
 Class: ${student.displayClass} | Roll: ${student.rollNo}
 Academic Year: ${payment.academicYear}
-Paid For: $months
+Paid For: ${months.ifBlank { "-" }}
 --------------------------------
-Base Fee Paid: Rs. ${"%.2f".format(Locale.US, payment.baseAmount)}
-Late Fine Paid: Rs. ${"%.2f".format(Locale.US, payment.lateFeeAmount)}
+Base Fee Paid: Rs.${"%.2f".format(Locale.US, payment.baseAmount)}
+Late Fine Paid: Rs.${"%.2f".format(Locale.US, payment.lateFeeAmount)}
 $waiverLine--------------------------------
-TOTAL PAID: Rs. ${"%.2f".format(Locale.US, payment.totalAmount)}
---------------------------------
-Payment Status: PAID
-Thank you for your payment.
-""".trimIndent()
+TOTAL PAID: Rs.${"%.2f".format(Locale.US, payment.totalAmount)}
+Payment Status: PAID""".trimIndent()
     }
 
-    private fun formatPaidMonthTokens(raw: String, academicYear: Int): String {
+    private fun formatPaidMonthTokens(raw: String, academicYear: Int, useRs: Boolean = false): String {
+        val prefix = if (useRs) "Rs." else "₹"
         return raw.split(",")
             .mapNotNull { token ->
                 val clean = token.trim()
@@ -161,7 +187,7 @@ Thank you for your payment.
                     DateFormatSymbols().months.getOrNull(m - 1) ?: key
                 }
 
-                if (amt != null) "$monthName (₹$amt)" else monthName
+                if (amt != null) "$monthName ($prefix$amt)" else monthName
             }.joinToString(", ")
     }
 
@@ -200,19 +226,21 @@ Thank you for your payment.
 
             override fun onWrite(pages: Array<out PageRange>, destination: ParcelFileDescriptor, cancellationSignal: CancellationSignal, callback: WriteResultCallback) {
                 try {
-                    FileInputStream(file).use { input -> FileOutputStream(destination.fileDescriptor).use { output ->
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            if (cancellationSignal.isCanceled) {
-                                callback.onWriteCancelled()
-                                return
+                    FileInputStream(file).use { input ->
+                        FileOutputStream(destination.fileDescriptor).use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                if (cancellationSignal.isCanceled) {
+                                    callback.onWriteCancelled()
+                                    return
+                                }
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
                             }
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
+                            output.flush()
                         }
-                        output.flush()
-                    } }
+                    }
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
                     callback.onWriteFailed(e.message)

@@ -95,6 +95,7 @@ class DashboardFragment : Fragment() {
     private fun observeFeeLists() {
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val students = db.schoolDao().getAllActiveStudents().first()
+            val paymentsByStudent = db.schoolDao().getAllPayments().first().groupBy { it.studentId }
             val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
             var due = 0
             var paid = 0
@@ -102,10 +103,11 @@ class DashboardFragment : Fragment() {
             val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
-                val payments = db.schoolDao().getAllStudentPayments(student.id).first()
+                val payments = paymentsByStudent[student.id].orEmpty()
                 val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
+                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
                 val outstanding = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules
+                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
                 ).any { it.isDue && !it.isPaid }
 
                 if (outstanding) due++ else paid++

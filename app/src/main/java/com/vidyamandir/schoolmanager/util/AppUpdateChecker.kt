@@ -217,7 +217,9 @@ object AppUpdateChecker {
                             if (totalBytes > 0) {
                                 val pct = ((downloadedBytes * 100) / totalBytes).toInt()
                                 withContext(Dispatchers.Main) {
-                                    progress.progress = pct
+                                    if (!activity.isFinishing && !activity.isDestroyed) {
+                                        runCatching { progress.progress = pct }
+                                    }
                                 }
                             }
                         }
@@ -227,13 +229,15 @@ object AppUpdateChecker {
                 conn.disconnect()
 
                 withContext(Dispatchers.Main) {
-                    if (progress.isShowing) progress.dismiss()
-                    launchApkInstaller(activity, apkFile)
+                    runCatching { if (progress.isShowing) progress.dismiss() }
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        launchApkInstaller(activity, apkFile)
+                    }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    if (progress.isShowing) progress.dismiss()
-                    Toast.makeText(
+                    runCatching { if (progress.isShowing) progress.dismiss() }
+                    if (!activity.isFinishing && !activity.isDestroyed) Toast.makeText(
                         activity,
                         "Update download failed: ${e.message}",
                         Toast.LENGTH_LONG

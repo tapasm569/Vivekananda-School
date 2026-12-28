@@ -3,6 +3,8 @@ package com.vidyamandir.schoolmanager.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import android.widget.ImageView
@@ -13,6 +15,22 @@ object ImageHelper {
 
     fun convertUriToBase64(context: Context, uri: Uri, maxSize: Int = 180): String? {
         return try {
+            val rotationDegrees = try {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    when (ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            } catch (_: Throwable) {
+                0f
+            }
+
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, options)
@@ -22,7 +40,8 @@ object ImageHelper {
 
             var sampleSize = 1
             while (options.outWidth / sampleSize > maxSize * 2 ||
-                   options.outHeight / sampleSize > maxSize * 2) {
+                options.outHeight / sampleSize > maxSize * 2
+            ) {
                 sampleSize *= 2
             }
 
@@ -35,16 +54,29 @@ object ImageHelper {
                 BitmapFactory.decodeStream(stream, null, decodeOptions)
             } ?: return null
 
-            val ratio = sampledBitmap.width.toFloat() / sampledBitmap.height.toFloat()
+            val orientedBitmap = if (rotationDegrees != 0f) {
+                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                val rotated = Bitmap.createBitmap(
+                    sampledBitmap, 0, 0, sampledBitmap.width, sampledBitmap.height, matrix, true
+                )
+                if (rotated !== sampledBitmap) sampledBitmap.recycle()
+                rotated
+            } else {
+                sampledBitmap
+            }
+
+            val ratio = orientedBitmap.width.toFloat() / orientedBitmap.height.toFloat()
             val finalWidth = if (ratio > 1f) maxSize else maxOf(1, (maxSize * ratio).toInt())
             val finalHeight = if (ratio > 1f) maxOf(1, (maxSize / ratio).toInt()) else maxSize
 
-            val finalBitmap = Bitmap.createScaledBitmap(sampledBitmap, finalWidth, finalHeight, true)
+            val finalBitmap = Bitmap.createScaledBitmap(orientedBitmap, finalWidth, finalHeight, true)
+            if (finalBitmap !== orientedBitmap) orientedBitmap.recycle()
+
             val outputStream = ByteArrayOutputStream()
             finalBitmap.compress(Bitmap.CompressFormat.JPEG, 75, outputStream)
-            val byteArray = outputStream.toByteArray()
+            finalBitmap.recycle()
 
-            Base64.encodeToString(byteArray, Base64.NO_WRAP)
+            Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
         } catch (t: Throwable) {
             t.printStackTrace()
             null
@@ -58,7 +90,6 @@ object ImageHelper {
         }
 
         try {
-            // Base64 strings are long (> 200 characters) regardless of starting character
             if (photoData.length > 200) {
                 val cleanData = if (photoData.contains(",")) {
                     photoData.substringAfter(",")
@@ -74,7 +105,6 @@ object ImageHelper {
                 }
             }
 
-            // Fallback for local disk file paths
             val file = File(photoData)
             if (file.exists() && file.isFile) {
                 val bitmap = BitmapFactory.decodeFile(file.absolutePath)

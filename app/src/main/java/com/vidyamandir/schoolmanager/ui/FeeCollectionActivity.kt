@@ -260,11 +260,12 @@ class FeeCollectionActivity : AppCompatActivity() {
                     val payments = db.schoolDao().getAllStudentPayments(student.id).first()
                     val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
                     val paidMap = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
-                    Pair(paidMap, rules)
+                    val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
+                    Triple(paidMap, rules, fineSettled)
                 }
 
                 val statusList = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, data.first, data.second
+                    student, data.first, data.second, fineSettledPeriodKeys = data.third
                 )
 
                 if (selectedStudent?.id == student.id) {
@@ -377,6 +378,11 @@ class FeeCollectionActivity : AppCompatActivity() {
             }
             remainingCash = maxOf(0.0, remainingCash - allocated)
         }
+        if (allocatedTokens.isEmpty() && actualFinePaid > 0.0) {
+            currentlySelectedMonths.forEach { m ->
+                allocatedTokens.add("${m.periodKey}:0.00")
+            }
+        }
 
         val paidMonthsString = allocatedTokens.joinToString(",")
         val receipt = "REC-${System.currentTimeMillis()}"
@@ -398,18 +404,19 @@ class FeeCollectionActivity : AppCompatActivity() {
                     waivedFineAmount = waivedFine
                 )
 
-                val pdfFile = withContext(Dispatchers.IO) {
+                val (savedPayment, pdfFile) = withContext(Dispatchers.IO) {
                     val id = db.schoolDao().recordPayment(payment)
-                    val savedPayment = payment.copy(id = id)
-                    FirebaseSyncManager.syncPayment(savedPayment)
+                    val persisted = payment.copy(id = id)
+                    FirebaseSyncManager.syncPayment(persisted)
 
-                    PaymentReceiptPdf.create(
-                        this@FeeCollectionActivity, student, savedPayment
+                    val file = PaymentReceiptPdf.create(
+                        this@FeeCollectionActivity, student, persisted
                     )
+                    Pair(persisted, file)
                 }
 
                 Toast.makeText(this@FeeCollectionActivity, "Payment saved. Receipt: $receipt", Toast.LENGTH_LONG).show()
-                showReceiptActions(pdfFile, receipt, student, payment)
+                showReceiptActions(pdfFile, receipt, student, savedPayment)
 
                 if (selectedStudent?.id == student.id) {
                     loadStudentFeeMonths(student)
@@ -417,7 +424,7 @@ class FeeCollectionActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 Toast.makeText(this@FeeCollectionActivity, "Payment failed: ${e.message}", Toast.LENGTH_LONG).show()
             } finally {
-                binding.btnSubmitPayment.isEnabled = selectedStudent != null
+                binding.btnSubmitPayment.isEnabled = currentlySelectedMonths.isNotEmpty() && userCashReceived > 0.0
             }
         }
     }

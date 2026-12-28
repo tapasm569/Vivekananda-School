@@ -68,21 +68,21 @@ class StudentManagementActivity : AppCompatActivity() {
     }
 
     private fun loadClassFilters() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val classes = db.schoolDao().getAllClasses().first()
-            val filterOptions = mutableListOf("All Classes")
-            classes.forEach { cls ->
-                cls.getDisplayUnits().forEach { unit ->
-                    val text = if (unit.second.isNotBlank()) "${unit.first} (Sec ${unit.second})" else unit.first
-                    filterOptions.add(text)
+        lifecycleScope.launch {
+            db.schoolDao().getAllClasses().collect { classes ->
+                val filterOptions = mutableListOf("All Classes")
+                classes.forEach { cls ->
+                    cls.getDisplayUnits().forEach { unit ->
+                        val text = if (unit.second.isNotBlank()) "${unit.first} (Sec ${unit.second})" else unit.first
+                        filterOptions.add(text)
+                    }
                 }
-            }
-
-            withContext(Dispatchers.Main) {
                 val adapter = ArrayAdapter(this@StudentManagementActivity, android.R.layout.simple_dropdown_item_1line, filterOptions)
                 binding.actvClassFilter.setAdapter(adapter)
-                binding.actvClassFilter.setText("All Classes", false)
-
+                if (selectedClassFilter !in filterOptions) {
+                    selectedClassFilter = "All Classes"
+                }
+                binding.actvClassFilter.setText(selectedClassFilter, false)
                 binding.actvClassFilter.setOnItemClickListener { _, _, position, _ ->
                     selectedClassFilter = filterOptions[position]
                     applyFilter()

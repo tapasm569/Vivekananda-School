@@ -146,10 +146,13 @@ class ResultPdfGenerator(private val context: Context) {
                 context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { stream ->
                     BitmapFactory.decodeStream(stream)
                 }
-            } else {
+            } else if (trimmed.length > 200) {
                 val cleanBase64 = if (trimmed.contains(",")) trimmed.substringAfter(",") else trimmed
                 val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } else {
+                val f = File(trimmed)
+                if (f.exists() && f.isFile) BitmapFactory.decodeFile(f.absolutePath) else null
             }
         } catch (_: Exception) {
             null
@@ -565,16 +568,14 @@ class ResultPdfGenerator(private val context: Context) {
         }
         val bLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink
-            textSize = 9.8f
+            textSize = 9.6f
             typeface = Typeface.DEFAULT_BOLD
-            isFakeBoldText = true
             textAlign = Paint.Align.LEFT
         }
         val bValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = navy
-            textSize = 10.5f
+            textSize = 10.2f
             typeface = Typeface.DEFAULT_BOLD
-            isFakeBoldText = true
             textAlign = Paint.Align.LEFT
         }
 
@@ -590,7 +591,7 @@ class ResultPdfGenerator(private val context: Context) {
 
         // Row 1: Student Name
         canvas.drawText("Name :", bx1, y1, bLabelPaint)
-        val nameLineStart = bx1 + 38f
+        val nameLineStart = bx1 + bLabelPaint.measureText("Name :") + 4f
         canvas.drawLine(nameLineStart, y1 + 2f, textMaxRightBesidePhoto, y1 + 2f, dotPaint)
         drawFittingText(
             canvas, student.fullName.uppercase(),
@@ -599,7 +600,7 @@ class ResultPdfGenerator(private val context: Context) {
 
         // Row 2: Father's Name
         canvas.drawText("Father's Name :", bx1, y2, bLabelPaint)
-        val fatherLineStart = bx1 + 78f
+        val fatherLineStart = bx1 + bLabelPaint.measureText("Father's Name :") + 4f
         canvas.drawLine(fatherLineStart, y2 + 2f, textMaxRightBesidePhoto, y2 + 2f, dotPaint)
         drawFittingText(
             canvas, student.fatherName.uppercase(),
@@ -608,7 +609,7 @@ class ResultPdfGenerator(private val context: Context) {
 
         // Row 3: Mother's Name
         canvas.drawText("Mother's Name :", bx1, y3, bLabelPaint)
-        val motherLineStart = bx1 + 81f
+        val motherLineStart = bx1 + bLabelPaint.measureText("Mother's Name :") + 4f
         canvas.drawLine(motherLineStart, y3 + 2f, textMaxRightBesidePhoto, y3 + 2f, dotPaint)
         drawFittingText(
             canvas, student.motherName.uppercase(),
@@ -819,10 +820,21 @@ class ResultPdfGenerator(private val context: Context) {
         drawTwoLineCenter("SUBJECT", "", xSub, xFull, tableTop, headerH, 9.5f)
         drawTwoLineCenter("Full", "Marks", xFull, xPass, tableTop, headerH, 8.5f)
         drawTwoLineCenter("Pass", "Marks", xPass, xT1, tableTop, headerH, 8.5f)
-        drawTwoLineCenter("1st Term", "(20)", xT1, xT2, tableTop, headerH, 8.2f)
-        drawTwoLineCenter("2nd Term", "(30)", xT2, xT3W, tableTop, headerH, 8.2f)
+        val t1Vals = subjects.filter { it.hasTerm1 }.map { it.maxTerm1 }.distinct()
+        val t2Vals = subjects.filter { it.hasTerm2 }.map { it.maxTerm2 }.distinct()
+        val t3Std = subjects.filter { it.hasTerm3Written && it.hasTerm3Oral && !it.term3WrittenLabel.equals("Drill", true) }
+        val t3WVals = t3Std.map { it.maxTerm3Written }.distinct()
+        val t3OVals = t3Std.map { it.maxTerm3Oral }.distinct()
+        val t1Sub = if (t1Vals.size == 1) "(${t1Vals[0]})" else if (subjects.isEmpty()) "(20)" else ""
+        val t2Sub = if (t2Vals.size == 1) "(${t2Vals[0]})" else if (subjects.isEmpty()) "(30)" else ""
+        val t3Sub = if (t3WVals.size == 1 && t3OVals.size == 1) {
+            "(${t3WVals[0]}+${t3OVals[0]}=${t3WVals[0] + t3OVals[0]})"
+        } else if (subjects.isEmpty()) "(40+10=50)" else ""
 
-        drawTwoLineCenter("3rd Term", "(40+10=50)", xT3W, xTotal, tableTop, 25f, 8.2f)
+        drawTwoLineCenter("1st Term", t1Sub, xT1, xT2, tableTop, headerH, 8.2f)
+        drawTwoLineCenter("2nd Term", t2Sub, xT2, xT3W, tableTop, headerH, 8.2f)
+
+        drawTwoLineCenter("3rd Term", t3Sub, xT3W, xTotal, tableTop, 25f, 8.2f)
         drawTwoLineCenter("Written", "", xT3W, xT3O, midHeaderY, 25f, 7.6f)
         drawTwoLineCenter("Oral/", "Practical", xT3O, xT3Tot, midHeaderY, 25f, 7.2f)
         drawTwoLineCenter("Total", "", xT3Tot, xTotal, midHeaderY, 25f, 7.6f)
@@ -883,8 +895,8 @@ class ResultPdfGenerator(private val context: Context) {
 
             val t1 = if (hasT1) (res?.term1Marks ?: 0) else 0
             val t2 = if (hasT2) (res?.term2Marks ?: 0) else 0
-            val t3w = if (hasT3W) (res?.term3WrittenMarks ?: (res?.writtenMarks ?: 0)) else 0
-            val t3o = if (hasT3O) (res?.term3OralMarks ?: (res?.oralMarks ?: 0)) else 0
+            val t3w = if (!hasT3W || res == null) 0 else if (res.term3WrittenMarks > 0) res.term3WrittenMarks else res.writtenMarks
+            val t3o = if (!hasT3O || res == null) 0 else if (res.term3OralMarks > 0) res.term3OralMarks else res.oralMarks
             val t3Tot = t3w + t3o
             val rowTot = t1 + t2 + t3Tot
             val rowHigh = maxOf(highestBySubject[key] ?: 0, rowTot)

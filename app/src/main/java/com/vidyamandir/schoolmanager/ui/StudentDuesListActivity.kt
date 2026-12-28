@@ -28,6 +28,7 @@ class StudentDuesListActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityStudentManagementBinding
     private lateinit var db: AppDatabase
+    private var viewMode: String = "DUE"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +36,7 @@ class StudentDuesListActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         val mode = intent.getStringExtra("VIEW_MODE") ?: "DUE"
+        viewMode = mode
         binding.toolbar.title = if (mode == "DUE") "Due Balance Defaulters" else "Paid Students"
         binding.fabAddStudent.hide()
         binding.tilClassFilter.visibility = android.view.View.GONE
@@ -46,19 +48,26 @@ class StudentDuesListActivity : AppCompatActivity() {
         loadDuesData(mode)
     }
 
+    override fun onResume() {
+        super.onResume()
+        loadDuesData(viewMode)
+    }
+
     private fun loadDuesData(mode: String) {
         lifecycleScope.launch(Dispatchers.IO) {
             val students = db.schoolDao().getAllActiveStudents().first()
+            val paymentsByStudent = db.schoolDao().getAllPayments().first().groupBy { it.studentId }
             val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
             val displayList = mutableListOf<StudentDueEntry>()
 
             val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
-                val payments = db.schoolDao().getAllStudentPayments(student.id).first()
+                val payments = paymentsByStudent[student.id].orEmpty()
                 val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
+                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
                 val statuses = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules
+                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
                 ).filter { it.isDue }
                 val unpaid = statuses.filter { !it.isPaid }
 

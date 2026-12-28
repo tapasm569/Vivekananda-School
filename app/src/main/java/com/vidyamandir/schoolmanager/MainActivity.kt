@@ -563,6 +563,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     editor.apply()
+                    FirebaseSyncManager.syncSchoolProfile(this)
 
                     updateToolbarSchoolName()
 
@@ -788,9 +789,11 @@ class MainActivity : AppCompatActivity() {
 
                             lifecycleScope.launch {
                                 try {
-                                    withContext(Dispatchers.IO) {
+                                    val savedRules = withContext(Dispatchers.IO) {
                                         database.schoolDao().replaceAllLateFeeRules(sorted)
+                                        database.schoolDao().getAllLateFeeRules()
                                     }
+                                    FirebaseSyncManager.syncLateFeeRules(savedRules)
 
                                     Toast.makeText(
                                         this@MainActivity,

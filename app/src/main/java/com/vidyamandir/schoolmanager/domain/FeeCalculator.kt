@@ -1,8 +1,8 @@
 package com.vidyamandir.schoolmanager.domain
 
-import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.data.FeePayment
 import com.vidyamandir.schoolmanager.data.LateFeeRule
+import com.vidyamandir.schoolmanager.data.Student
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
@@ -82,6 +82,16 @@ object FeeCalculator {
         return result
     }
 
+    fun parseFineSettledPeriodKeys(payments: List<FeePayment>): Set<String> {
+        val settled = mutableSetOf<String>()
+        payments.forEach { payment ->
+            if (payment.lateFeeAmount > 0.0 || payment.waivedFineAmount > 0.0) {
+                settled.addAll(parsePaidPeriodKeys(listOf(payment)))
+            }
+        }
+        return settled
+    }
+
     fun parsePaidMonthAmounts(payments: List<FeePayment>, studentMonthlyFee: Double): Map<String, Double> {
         val allocations = mutableMapOf<String, Double>()
         payments.forEach { payment ->
@@ -136,7 +146,8 @@ object FeeCalculator {
         paidAmounts: Map<String, Double>,
         rules: List<LateFeeRule>,
         currentCalendar: Calendar = Calendar.getInstance(),
-        startYear: Int = student.admissionYear
+        startYear: Int = student.admissionYear,
+        fineSettledPeriodKeys: Set<String> = emptySet()
     ): List<MonthDueStatus> {
 
         val currentYear = currentCalendar.get(Calendar.YEAR)
@@ -166,7 +177,7 @@ object FeeCalculator {
 
                 var lateFee = 0.0
 
-                if (!isPaid) {
+                if (!isPaid && key !in fineSettledPeriodKeys) {
                     val nextMonth = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
                         clear()
                         set(Calendar.YEAR, year)

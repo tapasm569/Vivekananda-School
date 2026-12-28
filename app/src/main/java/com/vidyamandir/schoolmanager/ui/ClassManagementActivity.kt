@@ -148,6 +148,7 @@ class ClassManagementActivity : AppCompatActivity() {
                 }
 
                 val isEdit = editingClassId != null
+                val oldClassName = if (isEdit) classList.firstOrNull { it.id == editingClassId }?.className else null
                 val schoolClass = SchoolClass(
                     id = editingClassId ?: 0L,
                     className = name,
@@ -157,16 +158,38 @@ class ClassManagementActivity : AppCompatActivity() {
                     subjects = subjects
                 )
 
+                val renamedStudents = mutableListOf<com.vidyamandir.schoolmanager.data.Student>()
+                val renamedExams = mutableListOf<com.vidyamandir.schoolmanager.data.ExamDefinition>()
                 val savedClass = withContext(Dispatchers.IO) {
+                    val dao = db.schoolDao()
                     if (!isEdit) {
-                        val newId = db.schoolDao().insertClass(schoolClass)
+                        val newId = dao.insertClass(schoolClass)
                         schoolClass.copy(id = newId)
                     } else {
-                        db.schoolDao().updateClass(schoolClass)
+                        dao.updateClass(schoolClass)
+                        if (!oldClassName.isNullOrBlank() && oldClassName != name) {
+                            dao.updateStudentsClassName(oldClassName, name)
+                            renamedStudents.addAll(dao.getStudentsByClassName(name))
+                            dao.getAllExamsList().forEach { ex ->
+                                val newTarget = when {
+                                    ex.targetClass == oldClassName -> name
+                                    ex.targetClass.startsWith("$oldClassName (Sec ") ->
+                                        ex.targetClass.replaceFirst(oldClassName, name)
+                                    else -> null
+                                }
+                                if (newTarget != null) {
+                                    val updatedEx = ex.copy(targetClass = newTarget)
+                                    dao.updateExam(updatedEx)
+                                    renamedExams.add(updatedEx)
+                                }
+                            }
+                        }
                         schoolClass
                     }
                 }
                 FirebaseSyncManager.syncClass(savedClass)
+                renamedStudents.forEach { FirebaseSyncManager.syncStudent(it) }
+                renamedExams.forEach { FirebaseSyncManager.syncExam(it) }
 
                 clearForm()
                 Toast.makeText(

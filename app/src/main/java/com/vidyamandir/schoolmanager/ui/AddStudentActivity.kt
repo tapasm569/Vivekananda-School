@@ -162,15 +162,36 @@ class AddStudentActivity : AppCompatActivity() {
             return
         }
 
+        val rollNo = rollStr.toIntOrNull() ?: 1
         lifecycleScope.launch(Dispatchers.IO) {
-            val admissionNo = "VV-${System.currentTimeMillis().toString().takeLast(5)}"
+            val existingStudents = db.schoolDao().getAllActiveStudents().first()
+            val duplicateRoll = existingStudents.any {
+                it.className.equals(matchedUnit.className, ignoreCase = true) &&
+                    it.section.equals(matchedUnit.section, ignoreCase = true) &&
+                    it.admissionYear == selectedAdmissionYear &&
+                    it.rollNo == rollNo
+            }
+            if (duplicateRoll) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        this@AddStudentActivity,
+                        "Roll No. $rollNo already exists in ${matchedUnit.displayText} (Session $selectedAdmissionYear)",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                return@launch
+            }
+
+            val stamp = java.text.SimpleDateFormat("yyMMdd", java.util.Locale.US).format(java.util.Date())
+            val suffix = (1000..9999).random()
+            val admissionNo = "VV-$stamp-$suffix"
 
             val student = Student(
                 admissionNo = admissionNo,
                 fullName = name,
                 className = matchedUnit.className,
                 section = matchedUnit.section,
-                rollNo = rollStr.toIntOrNull() ?: 1,
+                rollNo = rollNo,
                 fatherName = father,
                 motherName = mother,
                 parentPhone = phone,

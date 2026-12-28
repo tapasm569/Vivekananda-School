@@ -230,7 +230,9 @@ class ResultPublishActivity : AppCompatActivity() {
                 } else {
                     // Fallback recovery from existing exam_results or class subject config
                     withContext(Dispatchers.IO) {
+                        val classIds = classStudents.map { it.id }.toSet()
                         val existingResults = dao.getResultsForExam(exam.examName, exam.academicYear)
+                            .filter { classIds.isEmpty() || it.studentId in classIds }
                         val fromResults = existingResults
                             .map { it.subjectName.trim() }
                             .filter { it.isNotBlank() }
@@ -297,8 +299,16 @@ class ResultPublishActivity : AppCompatActivity() {
                 )
                 row.term1Marks = existing?.term1Marks ?: 0
                 row.term2Marks = existing?.term2Marks ?: 0
-                row.term3WrittenMarks = existing?.term3WrittenMarks ?: (existing?.writtenMarks ?: 0)
-                row.term3OralMarks = existing?.term3OralMarks ?: (existing?.oralMarks ?: 0)
+                row.term3WrittenMarks = when {
+                    existing == null -> 0
+                    existing.term3WrittenMarks > 0 -> existing.term3WrittenMarks
+                    else -> existing.writtenMarks
+                }
+                row.term3OralMarks = when {
+                    existing == null -> 0
+                    existing.term3OralMarks > 0 -> existing.term3OralMarks
+                    else -> existing.oralMarks
+                }
             }
 
             val summary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
@@ -444,7 +454,7 @@ class ResultPublishActivity : AppCompatActivity() {
                             practicalMarks = 0,
                             grade = GradeCalculator.calculate(total, row.fullMarks).grade,
                             submittedByTeacher = loggedInTeacherName,
-                            approvalStatus = existing?.approvalStatus ?: status,
+                            approvalStatus = if (userRole == "ADMIN") "APPROVED" else (existing?.approvalStatus ?: status),
                             passMarks = row.passMarks,
                             term1Marks = t1,
                             term2Marks = t2,
@@ -499,7 +509,7 @@ class ResultPublishActivity : AppCompatActivity() {
             val examResults = dao.getStudentExamResultsForYear(student.id, exam.examName, exam.academicYear)
             val allExamResults = dao.getResultsForExam(exam.examName, exam.academicYear)
             val classIds = classStudents.map { it.id }.toSet()
-            val classResults = allExamResults.filter { it.studentId in classIds }
+            val classResults = allExamResults.filter { it.studentId in classIds && (it.approvalStatus.equals("APPROVED", true) || it.studentId == student.id) }
 
             val highestBySubject = classResults
                 .groupBy { it.subjectName.trim().lowercase() }

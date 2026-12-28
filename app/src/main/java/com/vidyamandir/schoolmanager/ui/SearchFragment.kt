@@ -48,9 +48,9 @@ class SearchFragment : Fragment() {
     }
 
     private fun loadStudents() {
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            allStudents = db.schoolDao().getAllActiveStudents().first()
-            withContext(Dispatchers.Main) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            db.schoolDao().getAllActiveStudents().collect { list ->
+                allStudents = list
                 if (_binding != null) filter(binding.etSearchInput.text?.toString()?.trim().orEmpty())
             }
         }

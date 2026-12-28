@@ -7,18 +7,14 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ActivityCompat
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 
 /** Direct ESC/POS printing to an already-paired Bluetooth thermal printer (58mm/80mm). */
@@ -27,9 +23,14 @@ object ThermalReceiptPrinter {
 
     fun choosePrinterAndPrint(activity: Activity, receiptText: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            ActivityCompat.checkSelfPermission(activity, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.checkSelfPermission(activity, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
             Toast.makeText(activity, "Allow Nearby devices permission, then tap Print again.", Toast.LENGTH_LONG).show()
-            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 7301)
+            ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN),
+                7301
+            )
             return
         }
         val adapter = BluetoothAdapter.getDefaultAdapter()
@@ -41,7 +42,11 @@ object ThermalReceiptPrinter {
             Toast.makeText(activity, "Please turn on Bluetooth and try again.", Toast.LENGTH_LONG).show()
             return
         }
-        val devices = try { adapter.bondedDevices?.toList().orEmpty() } catch (_: SecurityException) { emptyList() }
+        val devices = try {
+            adapter.bondedDevices?.toList().orEmpty()
+        } catch (_: SecurityException) {
+            emptyList()
+        }
         if (devices.isEmpty()) {
             Toast.makeText(activity, "Pair your thermal printer in Android Bluetooth settings first.", Toast.LENGTH_LONG).show()
             return
@@ -61,29 +66,47 @@ object ThermalReceiptPrinter {
             var socket: BluetoothSocket? = null
             try {
                 socket = device.createRfcommSocketToServiceRecord(sppUuid)
-                BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
+                val canCancelDiscovery = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    ActivityCompat.checkSelfPermission(activity, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                if (canCancelDiscovery) {
+                    try {
+                        BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
+                    } catch (_: SecurityException) {}
+                }
                 socket.connect()
                 socket.outputStream.use { output ->
                     output.write(buildEscPos(receiptText))
                     output.flush()
                 }
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(activity, "Receipt sent to ${device.name ?: "printer"}.", Toast.LENGTH_LONG).show()
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        Toast.makeText(activity, "Receipt sent to ${device.name ?: "printer"}.", Toast.LENGTH_LONG).show()
+                    }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(activity, "Printing failed: ${e.localizedMessage ?: "Check printer connection"}", Toast.LENGTH_LONG).show()
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        Toast.makeText(activity, "Printing failed: ${e.localizedMessage ?: "Check printer connection"}", Toast.LENGTH_LONG).show()
+                    }
                 }
             } finally {
-                try { socket?.close() } catch (_: Exception) { }
+                try { socket?.close() } catch (_: Exception) {}
             }
         }
     }
 
+    private fun sanitizeAscii(text: String): String =
+        text.replace("₹", "Rs.")
+            .replace("•", "-")
+            .replace("—", "-")
+
     private fun buildEscPos(receipt: String): ByteArray {
         val out = ByteArrayOutputStream()
         fun cmd(vararg bytes: Int) { bytes.forEach { out.write(it) } }
-        fun line(text: String = "") { out.write(text.toByteArray(Charsets.US_ASCII)); out.write(byteArrayOf(10)) }
+        fun line(text: String = "") {
+            out.write(sanitizeAscii(text).toByteArray(Charsets.US_ASCII))
+            out.write(byteArrayOf(10))
+        }
         cmd(0x1B, 0x40) // initialize
         cmd(0x1B, 0x61, 1) // center
         cmd(0x1B, 0x45, 1)
@@ -97,7 +120,7 @@ object ThermalReceiptPrinter {
         line("================================")
         cmd(0x1B, 0x61, 0)
         receipt.lineSequence().forEach { raw ->
-            val text = raw.trimEnd()
+            val text = sanitizeAscii(raw.trimEnd())
             val emphasized = text.startsWith("TOTAL PAID:") || text.startsWith("Receipt No:")
             if (emphasized) cmd(0x1B, 0x45, 1)
             if (text.isEmpty() || text.all { it == '=' || it == '-' }) {
