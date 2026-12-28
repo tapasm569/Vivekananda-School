@@ -711,14 +711,22 @@ class ResultPdfGenerator(private val context: Context) {
 
         val borderRed = Color.parseColor("#C81E1E")
         val headerTint = Color.parseColor("#E8F1F8")
+        val softTint = Color.parseColor("#F1F7FC")
         val navyText = Color.parseColor("#0F2942")
         val maroon = Color.parseColor("#8B1E1E")
         val inkText = Color.parseColor("#0F172A")
+        val passGreen = Color.parseColor("#15803D")
 
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = borderRed
             style = Paint.Style.STROKE
             strokeWidth = 1.1f
+        }
+        val redDashLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderRed
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            strokeCap = Paint.Cap.ROUND
         }
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -754,19 +762,19 @@ class ResultPdfGenerator(private val context: Context) {
         textPaint.textSize = 16f
         textPaint.typeface = Typeface.DEFAULT_BOLD
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("VIVEKANANDA VIDYAMANDIR", centerX, 34f, textPaint)
+        canvas.drawText("VIVEKANANDA VIDYAMANDIR", centerX, 32f, textPaint)
 
         textPaint.color = navyText
         textPaint.textSize = 8.8f
         textPaint.typeface = Typeface.DEFAULT_BOLD
-        canvas.drawText("NETAJEE PARA, WARD NO-03, DHUPGURI : JALPAIGURI  •  ESTD.- 1994", centerX, 47f, textPaint)
+        canvas.drawText("NETAJEE PARA, WARD NO-03, DHUPGURI : JALPAIGURI  •  ESTD.- 1994", centerX, 45f, textPaint)
 
         textPaint.color = inkText
         textPaint.textSize = 8.2f
         textPaint.typeface = Typeface.DEFAULT
         canvas.drawText(
             "U-DISE: 19020311101   |   Regd. No.: IV-0702-00030/2026   |   SESSION: $academicYear",
-            centerX, 58f, textPaint
+            centerX, 56f, textPaint
         )
 
         val headerRulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -774,21 +782,21 @@ class ResultPdfGenerator(private val context: Context) {
             style = Paint.Style.STROKE
             strokeWidth = 1f
         }
-        canvas.drawLine(xSub, 65f, xEnd, 65f, headerRulePaint)
+        canvas.drawLine(xSub, 63f, xEnd, 63f, headerRulePaint)
 
         // Student Details Strip
         textPaint.color = navyText
         textPaint.textSize = 9.8f
         textPaint.typeface = Typeface.DEFAULT_BOLD
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Name: ${student.fullName.uppercase().take(34)}", xSub, 80f, textPaint)
+        canvas.drawText("Name: ${student.fullName.uppercase().take(34)}", xSub, 78f, textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("Class: ${student.displayClass}   |   Roll: ${student.rollNo}", xEnd, 80f, textPaint)
+        canvas.drawText("Class: ${student.displayClass}   |   Roll: ${student.rollNo}", xEnd, 78f, textPaint)
 
         // ==================== 3-TERM MARKSHEET TABLE ====================
-        val tableTop = 89f
-        val headerH = 52f
-        val midHeaderY = tableTop + 26f
+        val tableTop = 87f
+        val headerH = 50f
+        val midHeaderY = tableTop + 25f
 
         fillPaint.color = headerTint
         canvas.drawRect(xSub, tableTop, xEnd, tableTop + headerH, fillPaint)
@@ -814,10 +822,10 @@ class ResultPdfGenerator(private val context: Context) {
         drawTwoLineCenter("1st Term", "(20)", xT1, xT2, tableTop, headerH, 8.2f)
         drawTwoLineCenter("2nd Term", "(30)", xT2, xT3W, tableTop, headerH, 8.2f)
 
-        drawTwoLineCenter("3rd Term", "(40+10=50)", xT3W, xTotal, tableTop, 26f, 8.2f)
-        drawTwoLineCenter("Written", "", xT3W, xT3O, midHeaderY, 26f, 7.6f)
-        drawTwoLineCenter("Oral/", "Practical", xT3O, xT3Tot, midHeaderY, 26f, 7.2f)
-        drawTwoLineCenter("Total", "", xT3Tot, xTotal, midHeaderY, 26f, 7.6f)
+        drawTwoLineCenter("3rd Term", "(40+10=50)", xT3W, xTotal, tableTop, 25f, 8.2f)
+        drawTwoLineCenter("Written", "", xT3W, xT3O, midHeaderY, 25f, 7.6f)
+        drawTwoLineCenter("Oral/", "Practical", xT3O, xT3Tot, midHeaderY, 25f, 7.2f)
+        drawTwoLineCenter("Total", "", xT3Tot, xTotal, midHeaderY, 25f, 7.6f)
 
         drawTwoLineCenter("Total", "", xTotal, xHigh, tableTop, headerH, 9f)
         drawTwoLineCenter("Highest", "Marks", xHigh, xGrade, tableTop, headerH, 8.2f)
@@ -833,13 +841,13 @@ class ResultPdfGenerator(private val context: Context) {
         }.distinct()
 
         val rowCount = orderedKeys.size.coerceAtLeast(1)
-        val rowH = if (rowCount <= 11) 35f else (385f / rowCount).coerceIn(24f, 35f)
-        val totalRowH = 32f
+        val rowH = if (rowCount <= 11) 33f else (363f / rowCount).coerceIn(22f, 33f)
+        val totalRowH = 30f
         val bodyTop = tableTop + headerH
         val bodyBottom = bodyTop + rowCount * rowH
         val tableBottom = bodyBottom + totalRowH
 
-        fillPaint.color = Color.parseColor("#F1F7FC")
+        fillPaint.color = softTint
         canvas.drawRect(xSub, bodyTop, xT1, tableBottom, fillPaint)
 
         canvas.save()
@@ -857,12 +865,8 @@ class ResultPdfGenerator(private val context: Context) {
         var curY = bodyTop
         var grandFull = 0
         var grandPass = 0
-        var grandT1 = 0
-        var grandT2 = 0
-        var grandT3W = 0
-        var grandT3O = 0
-        var grandT3Tot = 0
         var grandObt = 0
+        var allSubjectsPassed = true
 
         for (key in orderedKeys) {
             val cfg = subjectMap[key]
@@ -886,13 +890,10 @@ class ResultPdfGenerator(private val context: Context) {
             val rowHigh = maxOf(highestBySubject[key] ?: 0, rowTot)
             val rowGrade = GradeCalculator.calculate(rowTot, fullM).grade
 
+            if (rowTot < passM) allSubjectsPassed = false
+
             grandFull += fullM
             grandPass += passM
-            grandT1 += t1
-            grandT2 += t2
-            grandT3W += t3w
-            grandT3O += t3o
-            grandT3Tot += t3Tot
             grandObt += rowTot
 
             val cy = curY + rowH / 2f + 4f
@@ -922,9 +923,8 @@ class ResultPdfGenerator(private val context: Context) {
             fun drawCellOrDash(enabled: Boolean, value: Int, x1: Float, x2: Float, subLabel: String? = null) {
                 val cx = (x1 + x2) / 2f
                 if (!enabled) {
-                    markBoldPaint.color = borderRed
-                    markBoldPaint.textSize = 12f
-                    canvas.drawText("—", cx, cy, markBoldPaint)
+                    val midY = curY + rowH / 2f
+                    canvas.drawLine(x1 + 9f, midY, x2 - 9f, midY, redDashLinePaint)
                 } else {
                     if (!subLabel.isNullOrBlank()) {
                         textPaint.color = navyText
@@ -933,7 +933,7 @@ class ResultPdfGenerator(private val context: Context) {
                         canvas.drawText(subLabel, cx, curY + 10f, textPaint)
                         markBoldPaint.color = inkText
                         markBoldPaint.textSize = 9.4f
-                        canvas.drawText(value.toString(), cx, curY + rowH - 7f, markBoldPaint)
+                        canvas.drawText(value.toString(), cx, curY + rowH - 6f, markBoldPaint)
                     } else {
                         markBoldPaint.color = inkText
                         markBoldPaint.textSize = 9.8f
@@ -972,26 +972,31 @@ class ResultPdfGenerator(private val context: Context) {
             curY += rowH
         }
 
-        // TOTAL ROW (ALL BOLD)
+        // ==================== TOTAL ROW (RED LINES FOR 3 TERMS, HIGHEST & GRADE) ====================
         val overallRes = GradeCalculator.calculate(grandObt, grandFull)
+        val isPassed = allSubjectsPassed && grandObt >= grandPass
         val totY = bodyBottom + totalRowH / 2f + 4f
+        val totMidY = bodyBottom + totalRowH / 2f
+
         markBoldPaint.color = navyText
         markBoldPaint.textSize = 10.5f
         canvas.drawText("TOTAL", (xSub + xFull) / 2f, totY, markBoldPaint)
 
-        markBoldPaint.textSize = 9.8f
+        markBoldPaint.textSize = 10f
         canvas.drawText(grandFull.toString(), (xFull + xPass) / 2f, totY, markBoldPaint)
         canvas.drawText(grandPass.toString(), (xPass + xT1) / 2f, totY, markBoldPaint)
-        canvas.drawText(grandT1.toString(), (xT1 + xT2) / 2f, totY, markBoldPaint)
-        canvas.drawText(grandT2.toString(), (xT2 + xT3W) / 2f, totY, markBoldPaint)
-        canvas.drawText(grandT3W.toString(), (xT3W + xT3O) / 2f, totY, markBoldPaint)
-        canvas.drawText(grandT3O.toString(), (xT3O + xT3Tot) / 2f, totY, markBoldPaint)
-        canvas.drawText(grandT3Tot.toString(), (xT3Tot + xTotal) / 2f, totY, markBoldPaint)
         canvas.drawText(grandObt.toString(), (xTotal + xHigh) / 2f, totY, markBoldPaint)
-        markBoldPaint.textSize = 8.4f
-        canvas.drawText(String.format("%.1f%%", overallRes.percentage), (xHigh + xGrade) / 2f, totY, markBoldPaint)
-        markBoldPaint.textSize = 10.8f
-        canvas.drawText(overallRes.grade, (xGrade + xEnd) / 2f, totY, markBoldPaint)
+
+        fun drawRedCellLine(x1: Float, x2: Float) {
+            canvas.drawLine(x1 + 8f, totMidY, x2 - 8f, totMidY, redDashLinePaint)
+        }
+        drawRedCellLine(xT1, xT2)
+        drawRedCellLine(xT2, xT3W)
+        drawRedCellLine(xT3W, xT3O)
+        drawRedCellLine(xT3O, xT3Tot)
+        drawRedCellLine(xT3Tot, xTotal)
+        drawRedCellLine(xHigh, xGrade)
+        drawRedCellLine(xGrade, xEnd)
 
         canvas.drawRect(xSub, tableTop, xEnd, tableBottom, linePaint)
         canvas.drawLine(xSub, bodyTop, xEnd, bodyTop, linePaint)
@@ -1001,52 +1006,119 @@ class ResultPdfGenerator(private val context: Context) {
             canvas.drawLine(x, topY, x, tableBottom, linePaint)
         }
 
-        val footerTop = tableBottom + 28f
+        // ==================== 3 SUMMARY BOXES: RESULT | PERCENTAGE | OVERALL GRADE ====================
+        val sumTop = tableBottom + 12f
+        val sumHeaderH = 19f
+        val sumValH = 29f
+        val sumBottom = sumTop + sumHeaderH + sumValH
+        val boxGap = 10f
+        val boxW = (xEnd - xSub - boxGap * 2f) / 3f
+
+        val summaryBoxes = listOf(
+            Triple("RESULT", if (isPassed) "PASSED" else "FAILED", if (isPassed) passGreen else borderRed),
+            Triple("PERCENTAGE", String.format("%.2f%%", overallRes.percentage), navyText),
+            Triple("OVERALL GRADE", "${overallRes.grade} (${overallRes.remark.substringBefore("/")})", maroon)
+        )
+
+        val boxBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyText
+            style = Paint.Style.STROKE
+            strokeWidth = 1.1f
+        }
+
+        summaryBoxes.forEachIndexed { i, (header, value, valColor) ->
+            val bx1 = xSub + i * (boxW + boxGap)
+            val bx2 = bx1 + boxW
+            val bCx = (bx1 + bx2) / 2f
+
+            fillPaint.color = headerTint
+            canvas.drawRect(bx1, sumTop, bx2, sumTop + sumHeaderH, fillPaint)
+            fillPaint.color = Color.WHITE
+            canvas.drawRect(bx1, sumTop + sumHeaderH, bx2, sumBottom, fillPaint)
+
+            canvas.drawRect(bx1, sumTop, bx2, sumBottom, boxBorderPaint)
+            canvas.drawLine(bx1, sumTop + sumHeaderH, bx2, sumTop + sumHeaderH, boxBorderPaint)
+
+            textPaint.color = navyText
+            textPaint.textSize = 8.8f
+            textPaint.typeface = Typeface.DEFAULT_BOLD
+            textPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(header, bCx, sumTop + 13f, textPaint)
+
+            markBoldPaint.color = valColor
+            markBoldPaint.textSize = if (i == 2 && value.length > 14) 10.5f else 12.5f
+            canvas.drawText(value, bCx, sumTop + sumHeaderH + 19.5f, markBoldPaint)
+        }
+
+        // ==================== EVALUATION CARD (NO DOTTED LINES) + 3 SIGNATURES ====================
+        val footerTop = sumBottom + 16f
         val progressVal = summary?.progress?.ifBlank { overallRes.remark } ?: overallRes.remark
         val attendanceVal = summary?.attendance?.ifBlank { "Regular" } ?: "Regular"
         val characterVal = summary?.character?.ifBlank { "Good" } ?: "Good"
         val positionVal = summary?.positionInClass?.ifBlank { computedPosition } ?: computedPosition
         val remarksVal = summary?.remarks.orEmpty()
 
+        val evalLeft = xSub
+        val evalSplit = xSub + 116f
+        val evalRight = 348f
+        val evalRowH = 29f
+
+        val evalRows = listOf(
+            "Progress" to progressVal,
+            "Attendance" to attendanceVal,
+            "Character" to characterVal,
+            "Position in Class" to positionVal,
+            "Remarks" to remarksVal
+        )
+        val evalBottom = footerTop + evalRows.size * evalRowH
+
+        // Soft background for label column
+        fillPaint.color = softTint
+        canvas.drawRect(evalLeft, footerTop, evalSplit, evalBottom, fillPaint)
+        fillPaint.color = Color.WHITE
+        canvas.drawRect(evalSplit, footerTop, evalRight, evalBottom, fillPaint)
+
+        val evalGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f
+        }
+
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = navyText
-            textSize = 10.5f
+            textSize = 9.8f
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.LEFT
         }
         val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = inkText
-            textSize = 10.5f
+            textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.LEFT
         }
-        val dotLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#64748B")
-            style = Paint.Style.STROKE
-            strokeWidth = 0.8f
-            pathEffect = DashPathEffect(floatArrayOf(2f, 2f), 0f)
-        }
 
-        val leftLines = listOf(
-            "Progress :" to progressVal,
-            "Attendance :" to attendanceVal,
-            "Character :" to characterVal,
-            "Position in class :" to positionVal,
-            "Remarks :" to remarksVal
-        )
-        var ly = footerTop
-        for ((label, value) in leftLines) {
-            canvas.drawText(label, xSub + 4f, ly, labelPaint)
-            val labelW = labelPaint.measureText(label)
-            val lineStart = xSub + 10f + labelW
-            val lineEnd = 335f
-            canvas.drawLine(lineStart, ly + 2f, lineEnd, ly + 2f, dotLinePaint)
+        var ey = footerTop
+        evalRows.forEachIndexed { idx, (label, value) ->
+            val textY = ey + evalRowH / 2f + 3.5f
+            canvas.drawText(label, evalLeft + 10f, textY, labelPaint)
             if (value.isNotBlank()) {
-                canvas.drawText(value.take(28), lineStart + 4f, ly - 1f, valPaint)
+                drawFittingText(
+                    canvas, value,
+                    evalSplit + 10f, textY, (evalRight - evalSplit) - 18f,
+                    valPaint, defaultSize = 10f, minSize = 8f
+                )
             }
-            ly += 27f
+            if (idx < evalRows.lastIndex) {
+                canvas.drawLine(evalLeft, ey + evalRowH, evalRight, ey + evalRowH, evalGridPaint)
+            }
+            ey += evalRowH
         }
 
+        // Crisp outer frame & vertical divider for Evaluation Card
+        canvas.drawLine(evalSplit, footerTop, evalSplit, evalBottom, evalGridPaint)
+        canvas.drawRect(evalLeft, footerTop, evalRight, evalBottom, boxBorderPaint)
+
+        // Right-side 3 Signature Blocks aligned evenly with Evaluation Card height
         val sigLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = navyText
             style = Paint.Style.STROKE
@@ -1054,25 +1126,25 @@ class ResultPdfGenerator(private val context: Context) {
         }
         val sigLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = navyText
-            textSize = 10f
+            textSize = 9.8f
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }
 
-        val sigX1 = 385f
-        val sigX2 = 562f
+        val sigX1 = 382f
+        val sigX2 = 564f
         val sigCx = (sigX1 + sigX2) / 2f
 
-        val sig1Y = footerTop + 14f
+        val sig1Y = footerTop + 26f
         canvas.drawLine(sigX1, sig1Y, sigX2, sig1Y, sigLinePaint)
-        canvas.drawText("Sign. of Class Teacher", sigCx, sig1Y + 14f, sigLabelPaint)
+        canvas.drawText("Sign. of Class Teacher", sigCx, sig1Y + 13f, sigLabelPaint)
 
-        val sig2Y = sig1Y + 52f
+        val sig2Y = footerTop + 78f
         canvas.drawLine(sigX1, sig2Y, sigX2, sig2Y, sigLinePaint)
-        canvas.drawText("Sign. of Guardian", sigCx, sig2Y + 14f, sigLabelPaint)
+        canvas.drawText("Sign. of Guardian", sigCx, sig2Y + 13f, sigLabelPaint)
 
-        val sig3Y = sig2Y + 52f
+        val sig3Y = footerTop + 130f
         canvas.drawLine(sigX1, sig3Y, sigX2, sig3Y, sigLinePaint)
-        canvas.drawText("Sign. of Principal", sigCx, sig3Y + 14f, sigLabelPaint)
+        canvas.drawText("Sign. of Principal", sigCx, sig3Y + 13f, sigLabelPaint)
     }
 }
