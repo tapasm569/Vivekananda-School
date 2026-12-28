@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -43,6 +44,7 @@ class ClassManagementActivity : AppCompatActivity() {
 
         setupSubjectSuggestionChips()
         binding.btnAddClass.setOnClickListener { saveClass() }
+        binding.btnCancelEdit.setOnClickListener { clearForm() }
         observeClasses()
     }
 
@@ -119,7 +121,7 @@ class ClassManagementActivity : AppCompatActivity() {
             binding.etSections.text?.toString()?.trim().orEmpty()
         } else ""
 
-        val subjects = parseSubjectsField().joinToString(",")
+        val subjects = parseSubjectsField().joinToString(", ")
 
         if (name.isBlank() || fee == null || !fee.isFinite() || fee < 0) {
             Toast.makeText(this, "Enter a valid class name and monthly fee", Toast.LENGTH_SHORT).show()
@@ -145,9 +147,9 @@ class ClassManagementActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                val id = editingClassId ?: 0L
+                val isEdit = editingClassId != null
                 val schoolClass = SchoolClass(
-                    id = id,
+                    id = editingClassId ?: 0L,
                     className = name,
                     monthlyFee = fee,
                     hasSections = hasSections,
@@ -156,7 +158,7 @@ class ClassManagementActivity : AppCompatActivity() {
                 )
 
                 val savedClass = withContext(Dispatchers.IO) {
-                    if (editingClassId == null) {
+                    if (!isEdit) {
                         val newId = db.schoolDao().insertClass(schoolClass)
                         schoolClass.copy(id = newId)
                     } else {
@@ -166,14 +168,12 @@ class ClassManagementActivity : AppCompatActivity() {
                 }
                 FirebaseSyncManager.syncClass(savedClass)
 
-                val message = if (editingClassId == null) {
-                    "Class registered successfully"
-                } else {
-                    "Class updated successfully"
-                }
-
                 clearForm()
-                Toast.makeText(this@ClassManagementActivity, message, Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@ClassManagementActivity,
+                    if (isEdit) "Class updated successfully" else "Class registered successfully",
+                    Toast.LENGTH_SHORT
+                ).show()
 
             } catch (e: Exception) {
                 Toast.makeText(
@@ -193,7 +193,31 @@ class ClassManagementActivity : AppCompatActivity() {
         binding.etClassSubjects.setText(cls.subjects)
         syncChipsFromField()
         binding.btnAddClass.text = "Update Class"
+        binding.btnCancelEdit.visibility = View.VISIBLE
+        binding.scrollViewClasses.smoothScrollTo(0, 0)
         binding.etClassName.requestFocus()
+    }
+
+    private fun confirmDeleteClass(cls: SchoolClass) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete ${cls.className}?")
+            .setMessage("This will remove ${cls.className} from your class list. Existing students and fee records will remain untouched. Continue?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            db.schoolDao().deleteClass(cls)
+                        }
+                        FirebaseSyncManager.deleteClass(cls.id)
+                        if (editingClassId == cls.id) clearForm()
+                        Toast.makeText(this@ClassManagementActivity, "${cls.className} deleted", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this@ClassManagementActivity, "Delete failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun clearForm() {
@@ -205,12 +229,15 @@ class ClassManagementActivity : AppCompatActivity() {
         binding.cbDivideSection.isChecked = false
         syncChipsFromField()
         binding.btnAddClass.text = "Save & Register Class"
+        binding.btnCancelEdit.visibility = View.GONE
     }
 
     private fun observeClasses() {
         lifecycleScope.launch {
             db.schoolDao().getAllClasses().collect { list ->
                 classList = list
+                binding.tvSavedClassesHeader.text = "Saved Classes (${list.size})"
+                binding.tvEmptyClasses.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
                 binding.rvClasses.adapter = ClassAdapter()
             }
         }
@@ -235,20 +262,30 @@ class ClassManagementActivity : AppCompatActivity() {
 
             b.tvMonthName.text = cls.className
 
-            if (cls.hasSections && cls.sections.isNotBlank()) {
-                val units = cls.getDisplayUnits().joinToString(", ") {
-                    "${cls.className} (${it.second})"
-                }
-                b.tvFeeBreakdown.text = "Fee: ₹${cls.monthlyFee}/m • Units: $units"
-                b.tvStatusBadge.text = "SECTIONS: ${cls.sections}"
+            val subjectList = cls.subjects
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val subInfo = if (subjectList.isNotEmpty()) {
+                "${subjectList.size} subjects: ${subjectList.take(4).joinToString(", ")}${if (subjectList.size > 4) "…" else ""}"
             } else {
-                b.tvFeeBreakdown.text = "Fee: ₹${cls.monthlyFee}/m • Single Unit"
+                "No subjects set"
+            }
+
+            if (cls.hasSections && cls.sections.isNotBlank()) {
+                val units = cls.getDisplayUnits().joinToString(", ") { "${cls.className} (${it.second})" }
+                b.tvFeeBreakdown.text = "Fee: ₹${cls.monthlyFee}/m • $units\n$subInfo"
+                b.tvStatusBadge.text = "SEC: ${cls.sections}"
+            } else {
+                b.tvFeeBreakdown.text = "Fee: ₹${cls.monthlyFee}/m • Single Unit\n$subInfo"
                 b.tvStatusBadge.text = "CLASS"
             }
 
             b.cbSelectMonth.visibility = View.GONE
             b.btnEditClass.visibility = View.VISIBLE
+            b.btnDeleteExam.visibility = View.VISIBLE
             b.btnEditClass.setOnClickListener { editClass(cls) }
+            b.btnDeleteExam.setOnClickListener { confirmDeleteClass(cls) }
         }
 
         override fun getItemCount() = classList.size

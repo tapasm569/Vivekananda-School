@@ -31,6 +31,7 @@ import com.vidyamandir.schoolmanager.data.StudentExamSummary
 import com.vidyamandir.schoolmanager.databinding.ActivityResultPublishBinding
 import com.vidyamandir.schoolmanager.databinding.ItemPublishMarkInputBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
+import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -143,10 +144,8 @@ class ResultPublishActivity : AppCompatActivity() {
         binding.tvOverallSummary.setBackgroundColor(Color.parseColor("#EFF6FF"))
         binding.tvOverallSummary.setTextColor(Color.parseColor("#0F3D6E"))
         val res = GradeCalculator.calculate(totalObt, totalFull)
-        binding.tvOverallSummary.text = String.format(
-            "Total: %d / %d  •  %.2f%% (Round: %d%%)  •  Grade: %s (%s)",
-            totalObt, totalFull, res.percentage, res.roundedPercentage, res.grade, res.remark
-        )
+        binding.tvOverallSummary.text =
+            "Total: $totalObt / $totalFull  •  ${GradeCalculator.formatPercentage(res.percentage)} (Round: ${res.roundedPercentage}%)  •  Grade: ${res.grade} (${res.remark})"
     }
 
     private fun loadExams() {
@@ -226,7 +225,7 @@ class ResultPublishActivity : AppCompatActivity() {
 
             subjectRows.forEach { row ->
                 val existing = dao.getExistingExamResult(
-                    student.id, exam.examName, exam.academicYear, row.subjectName
+                    student.id, exam.examName, exam.academicYear, row.subjectName.trim()
                 )
                 row.term1Marks = existing?.term1Marks ?: 0
                 row.term2Marks = existing?.term2Marks ?: 0
@@ -337,6 +336,9 @@ class ResultPublishActivity : AppCompatActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
+                val savedResultsForSync = mutableListOf<ExamResult>()
+                var savedSummaryForSync: StudentExamSummary? = null
+
                 db.withTransaction {
                     val dao = db.schoolDao()
 
@@ -372,25 +374,33 @@ class ResultPublishActivity : AppCompatActivity() {
                             term3OralMarks = t3o
                         )
 
-                        if (existing != null) dao.updateExamResult(result)
-                        else dao.insertExamResult(result)
+                        val savedId = if (existing != null) {
+                            dao.updateExamResult(result)
+                            existing.id
+                        } else {
+                            dao.insertExamResult(result)
+                        }
+                        savedResultsForSync.add(result.copy(id = savedId))
                     }
 
                     val existingSummary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
-                    dao.insertStudentExamSummary(
-                        StudentExamSummary(
-                            id = existingSummary?.id ?: 0,
-                            studentId = student.id,
-                            examName = exam.examName,
-                            academicYear = exam.academicYear,
-                            progress = progress,
-                            attendance = attendance,
-                            character = character,
-                            positionInClass = position,
-                            remarks = remarks
-                        )
+                    val summaryObj = StudentExamSummary(
+                        id = existingSummary?.id ?: 0,
+                        studentId = student.id,
+                        examName = exam.examName,
+                        academicYear = exam.academicYear,
+                        progress = progress,
+                        attendance = attendance,
+                        character = character,
+                        positionInClass = position,
+                        remarks = remarks
                     )
+                    val savedSummaryId = dao.insertStudentExamSummary(summaryObj)
+                    savedSummaryForSync = summaryObj.copy(id = savedSummaryId)
                 }
+
+                savedResultsForSync.forEach { FirebaseSyncManager.syncExamResult(it) }
+                savedSummaryForSync?.let { FirebaseSyncManager.syncStudentExamSummary(it) }
 
                 withContext(Dispatchers.Main) { onComplete() }
             } catch (e: Exception) {

@@ -1,5 +1,6 @@
 package com.vidyamandir.schoolmanager.domain
 
+import java.util.Locale
 import kotlin.math.floor
 
 data class GradeResult(
@@ -44,6 +45,12 @@ object GradeCalculator {
             else -> "D" to "Very Weak"
         }
         return GradeResult(safePct, rounded, grade, remark)
+    }
+
+    // Formats 81.50 -> "81.5%", 80.00 -> "80%", 81.25 -> "81.25%"
+    fun formatPercentage(percentage: Double): String {
+        val formatted = String.format(Locale.US, "%.2f", percentage.coerceIn(0.0, 100.0))
+        return formatted.trimEnd('0').trimEnd('.') + "%"
     }
 
     // Tied scores share the same rank; next distinct lower score gets the next rank (e.g. 1st, 1st, 2nd)

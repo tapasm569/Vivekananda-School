@@ -331,4 +331,41 @@ object FirebaseSyncManager {
             getDatabase().getReference("teachers").child(teacher.id.toString()).setValue(teacher)
         } catch (_: Exception) {}
     }
+
+    fun deleteClass(classId: Long) {
+        if (classId <= 0L) return
+        getDatabase().getReference("classes").child(classId.toString()).removeValue()
+    }
+
+    fun syncExam(exam: ExamDefinition) {
+        if (exam.id <= 0L) return
+        getDatabase().getReference("exams").child(exam.id.toString()).setValue(exam)
+    }
+
+    fun deleteExam(examId: Long) {
+        if (examId <= 0L) return
+        getDatabase().getReference("exams").child(examId.toString()).removeValue()
+    }
+
+    fun syncExamSubject(subject: ExamSubject) {
+        if (subject.id <= 0L) return
+        getDatabase().getReference("exam_subjects").child(subject.id.toString()).setValue(subject)
+    }
+
+    fun deleteExamSubjectsForExam(subjectIds: List<Long>) {
+        val ref = getDatabase().getReference("exam_subjects")
+        subjectIds.filter { it > 0L }.forEach { id ->
+            ref.child(id.toString()).removeValue()
+        }
+    }
+
+    fun syncExamResult(result: ExamResult) {
+        if (result.id <= 0L) return
+        getDatabase().getReference("exam_results").child(result.id.toString()).setValue(result)
+    }
+
+    fun syncStudentExamSummary(summary: StudentExamSummary) {
+        if (summary.id <= 0L) return
+        getDatabase().getReference("student_exam_summaries").child(summary.id.toString()).setValue(summary)
+    }
 }

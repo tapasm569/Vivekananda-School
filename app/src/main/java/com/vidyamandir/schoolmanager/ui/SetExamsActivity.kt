@@ -21,6 +21,7 @@ import com.vidyamandir.schoolmanager.databinding.ActivitySetExamsBinding
 import com.vidyamandir.schoolmanager.databinding.ItemExamSubjectConfigBinding
 import com.vidyamandir.schoolmanager.databinding.ItemMonthFeeBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
+import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -266,6 +267,9 @@ class SetExamsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 var subjectsLocked = false
+                var oldSubjectIds: List<Long> = emptyList()
+                var savedExamForSync: ExamDefinition? = null
+                var savedSubjectsForSync: List<ExamSubject> = emptyList()
 
                 withContext(Dispatchers.IO) {
                     db.withTransaction {
@@ -279,26 +283,32 @@ class SetExamsActivity : AppCompatActivity() {
                         if (oldExam != null) {
                             val resultCount = dao.countExamResults(oldExam.examName, oldExam.academicYear)
                             if (resultCount > 0) {
-                                dao.updateExam(oldExam.copy(examDate = examDate))
+                                val updated = oldExam.copy(examDate = examDate)
+                                dao.updateExam(updated)
+                                savedExamForSync = updated
                                 subjectsLocked = true
                                 return@withTransaction
                             }
+                            oldSubjectIds = dao.getSubjectsForExam(oldExam.id).map { it.id }
                         }
 
-                        val examId = if (oldExam != null) {
-                            dao.updateExam(oldExam.copy(examDate = examDate))
+                        val examToSave = if (oldExam != null) {
+                            val updated = oldExam.copy(examDate = examDate)
+                            dao.updateExam(updated)
                             dao.deleteExamSubjects(oldExam.id)
-                            oldExam.id
+                            updated
                         } else {
-                            dao.insertExam(
-                                ExamDefinition(
-                                    examName = examName,
-                                    targetClass = selectedClass,
-                                    examDate = examDate,
-                                    academicYear = academicYear
-                                )
+                            val newExam = ExamDefinition(
+                                examName = examName,
+                                targetClass = selectedClass,
+                                examDate = examDate,
+                                academicYear = academicYear
                             )
+                            val newId = dao.insertExam(newExam)
+                            newExam.copy(id = newId)
                         }
+                        savedExamForSync = examToSave
+                        val examId = examToSave.id
 
                         val subjects = configuredSubjects.map { item ->
                             val isDrill = item.name.lowercase().contains("drill") || item.name.lowercase().contains("work")
@@ -328,9 +338,18 @@ class SetExamsActivity : AppCompatActivity() {
                             )
                         }
 
-                        dao.insertExamSubjects(subjects)
+                        val insertedIds = dao.insertExamSubjects(subjects)
+                        savedSubjectsForSync = subjects.mapIndexed { idx, sub ->
+                            sub.copy(id = insertedIds.getOrNull(idx) ?: sub.id)
+                        }
                     }
                 }
+
+                if (oldSubjectIds.isNotEmpty()) {
+                    FirebaseSyncManager.deleteExamSubjectsForExam(oldSubjectIds)
+                }
+                savedExamForSync?.let { FirebaseSyncManager.syncExam(it) }
+                savedSubjectsForSync.forEach { FirebaseSyncManager.syncExamSubject(it) }
 
                 editingExamId = null
                 editingExam = null
@@ -389,9 +408,13 @@ class SetExamsActivity : AppCompatActivity() {
                                     .setNegativeButton("Cancel", null)
                                     .setPositiveButton("Delete") { _, _ ->
                                         lifecycleScope.launch {
-                                            withContext(Dispatchers.IO) {
+                                            val subIds = withContext(Dispatchers.IO) {
+                                                val ids = db.schoolDao().getSubjectsForExam(exam.id).map { it.id }
                                                 db.withTransaction { db.schoolDao().deleteExam(exam) }
+                                                ids
                                             }
+                                            FirebaseSyncManager.deleteExamSubjectsForExam(subIds)
+                                            FirebaseSyncManager.deleteExam(exam.id)
                                             Toast.makeText(this@SetExamsActivity, "Exam deleted", Toast.LENGTH_SHORT).show()
                                         }
                                     }

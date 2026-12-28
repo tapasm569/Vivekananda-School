@@ -28,11 +28,25 @@ interface SchoolDao {
     """)
     fun getPendingMarksheetCount(): Flow<Int>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertClass(schoolClass: SchoolClass): Long
+    // --- Classes (Safe Upsert + Delete) ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertClassIgnore(schoolClass: SchoolClass): Long
 
     @Update
     suspend fun updateClass(schoolClass: SchoolClass)
+
+    @Delete
+    suspend fun deleteClass(schoolClass: SchoolClass)
+
+    @Transaction
+    suspend fun insertClass(schoolClass: SchoolClass): Long {
+        val rowId = insertClassIgnore(schoolClass)
+        if (rowId == -1L) {
+            updateClass(schoolClass)
+            return schoolClass.id
+        }
+        return rowId
+    }
 
     @Query("SELECT * FROM classes ORDER BY id ASC")
     fun getAllClasses(): Flow<List<SchoolClass>>
@@ -40,6 +54,7 @@ interface SchoolDao {
     @Query("SELECT * FROM classes WHERE className = :name LIMIT 1")
     suspend fun getClassByName(name: String): SchoolClass?
 
+    // --- Teachers ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTeacher(teacher: Teacher): Long
 
@@ -49,11 +64,22 @@ interface SchoolDao {
     @Query("SELECT * FROM teachers WHERE password = :pass LIMIT 1")
     suspend fun getTeacherByPassword(pass: String): Teacher?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertStudent(student: Student): Long
+    // --- Students (Safe Upsert: NEVER triggers ON DELETE CASCADE on exam_results!) ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertStudentIgnore(student: Student): Long
 
     @Update
     suspend fun updateStudent(student: Student)
+
+    @Transaction
+    suspend fun insertStudent(student: Student): Long {
+        val rowId = insertStudentIgnore(student)
+        if (rowId == -1L) {
+            updateStudent(student)
+            return student.id
+        }
+        return rowId
+    }
 
     @Query("SELECT * FROM students WHERE isActive = 1 ORDER BY className ASC, rollNo ASC")
     fun getAllActiveStudents(): Flow<List<Student>>
@@ -61,11 +87,41 @@ interface SchoolDao {
     @Query("SELECT * FROM students WHERE id = :studentId LIMIT 1")
     suspend fun getStudentById(studentId: Long): Student?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertExam(exam: ExamDefinition): Long
+    // --- Exams & Subjects (Safe Upsert: NEVER triggers ON DELETE CASCADE!) ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertExamIgnore(exam: ExamDefinition): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertExamSubjects(subjects: List<ExamSubject>): List<Long>
+    @Update
+    suspend fun updateExam(exam: ExamDefinition)
+
+    @Transaction
+    suspend fun insertExam(exam: ExamDefinition): Long {
+        val rowId = insertExamIgnore(exam)
+        if (rowId == -1L) {
+            updateExam(exam)
+            return exam.id
+        }
+        return rowId
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertExamSubjectIgnore(subject: ExamSubject): Long
+
+    @Update
+    suspend fun updateExamSubject(subject: ExamSubject)
+
+    @Transaction
+    suspend fun insertExamSubjects(subjects: List<ExamSubject>): List<Long> {
+        return subjects.map { subject ->
+            val rowId = insertExamSubjectIgnore(subject)
+            if (rowId == -1L) {
+                updateExamSubject(subject)
+                subject.id
+            } else {
+                rowId
+            }
+        }
+    }
 
     @Query("SELECT * FROM exams ORDER BY id DESC")
     fun getAllExams(): Flow<List<ExamDefinition>>
@@ -92,9 +148,6 @@ interface SchoolDao {
     @Delete
     suspend fun deleteExam(exam: ExamDefinition)
 
-    @Update
-    suspend fun updateExam(exam: ExamDefinition)
-
     @Query("DELETE FROM exam_subjects WHERE examId = :examId")
     suspend fun deleteExamSubjects(examId: Long)
 
@@ -108,11 +161,27 @@ interface SchoolDao {
         academicYear: Int
     ): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertResults(results: List<ExamResult>)
+    // --- Exam Results (Safe Upsert) ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertExamResultIgnore(result: ExamResult): Long
 
     @Update
     suspend fun updateExamResult(result: ExamResult)
+
+    @Transaction
+    suspend fun insertExamResult(result: ExamResult): Long {
+        val rowId = insertExamResultIgnore(result)
+        if (rowId == -1L) {
+            updateExamResult(result)
+            return result.id
+        }
+        return rowId
+    }
+
+    @Transaction
+    suspend fun insertResults(results: List<ExamResult>) {
+        results.forEach { insertExamResult(it) }
+    }
 
     @Query("""
         SELECT * FROM exam_results e
@@ -154,7 +223,7 @@ interface SchoolDao {
         WHERE studentId = :studentId
         AND examName = :examName
         AND academicYear = :academicYear
-        AND subjectName = :subjectName
+        AND LOWER(TRIM(subjectName)) = LOWER(TRIM(:subjectName))
         ORDER BY id DESC
         LIMIT 1
     """)
@@ -210,14 +279,12 @@ interface SchoolDao {
     suspend fun deleteExamResultComponents(resultId: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertExamResult(result: ExamResult): Long
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExamResultComponents(components: List<ExamResultComponent>)
 
     @Query("SELECT * FROM exam_result_components WHERE examResultId = :resultId ORDER BY position ASC")
     suspend fun getExamResultComponents(resultId: Long): List<ExamResultComponent>
 
+    // --- Fee Payments & Late Rules ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun recordPayment(payment: FeePayment): Long
 
@@ -260,11 +327,27 @@ interface SchoolDao {
     @Query("SELECT * FROM exam_subject_components")
     suspend fun getAllExamSubjectComponents(): List<ExamSubjectComponent>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertStudentExamSummary(summary: StudentExamSummary): Long
+    // --- Student Exam Summaries (Safe Upsert) ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertStudentExamSummaryIgnore(summary: StudentExamSummary): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertStudentExamSummaries(summaries: List<StudentExamSummary>)
+    @Update
+    suspend fun updateStudentExamSummary(summary: StudentExamSummary)
+
+    @Transaction
+    suspend fun insertStudentExamSummary(summary: StudentExamSummary): Long {
+        val rowId = insertStudentExamSummaryIgnore(summary)
+        if (rowId == -1L) {
+            updateStudentExamSummary(summary)
+            return summary.id
+        }
+        return rowId
+    }
+
+    @Transaction
+    suspend fun insertStudentExamSummaries(summaries: List<StudentExamSummary>) {
+        summaries.forEach { insertStudentExamSummary(it) }
+    }
 
     @Query("""
         SELECT * FROM student_exam_summaries

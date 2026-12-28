@@ -1016,7 +1016,7 @@ class ResultPdfGenerator(private val context: Context) {
 
         val summaryBoxes = listOf(
             Triple("RESULT", if (isPassed) "PASSED" else "FAILED", if (isPassed) passGreen else borderRed),
-            Triple("PERCENTAGE", String.format("%.2f%%", overallRes.percentage), navyText),
+            Triple("PERCENTAGE", GradeCalculator.formatPercentage(overallRes.percentage), navyText),
             Triple("OVERALL GRADE", "${overallRes.grade} (${overallRes.remark.substringBefore("/")})", maroon)
         )
 
