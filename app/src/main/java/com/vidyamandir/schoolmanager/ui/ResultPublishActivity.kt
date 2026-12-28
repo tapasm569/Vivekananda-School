@@ -2,6 +2,7 @@ package com.vidyamandir.schoolmanager.ui
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -12,12 +13,14 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.room.withTransaction
+import com.google.android.material.textfield.TextInputLayout
 import com.vidyamandir.schoolmanager.R
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.ExamDefinition
@@ -62,6 +65,30 @@ data class PublishSubjectRow(
 
     val grade: String
         get() = GradeCalculator.calculate(totalObtained, fullMarks).grade
+
+    fun validationErrors(): List<String> {
+        val errors = mutableListOf<String>()
+        if (hasTerm1 && term1Marks > maxTerm1) {
+            errors.add("• $subjectName (1st Term): entered $term1Marks, full marks is $maxTerm1")
+        }
+        if (hasTerm2 && term2Marks > maxTerm2) {
+            errors.add("• $subjectName (2nd Term): entered $term2Marks, full marks is $maxTerm2")
+        }
+        if (hasTerm3Written && term3WrittenMarks > maxTerm3Written) {
+            val lbl = if (term3WrittenLabel.equals("Drill", true)) "Drill" else "3rd Term Written"
+            errors.add("• $subjectName ($lbl): entered $term3WrittenMarks, full marks is $maxTerm3Written")
+        }
+        if (hasTerm3Oral && term3OralMarks > maxTerm3Oral) {
+            val lbl = if (term3OralLabel.equals("W.E.", true)) "W.E." else "3rd Term Oral/Pr."
+            errors.add("• $subjectName ($lbl): entered $term3OralMarks, full marks is $maxTerm3Oral")
+        }
+        if (errors.isEmpty() && totalObtained > fullMarks) {
+            errors.add("• $subjectName (Total): entered $totalObtained, full marks is $fullMarks")
+        }
+        return errors
+    }
+
+    val hasError: Boolean get() = validationErrors().isNotEmpty()
 }
 
 class ResultPublishActivity : AppCompatActivity() {
@@ -104,8 +131,17 @@ class ResultPublishActivity : AppCompatActivity() {
     }
 
     private fun updateOverallSummary() {
+        val hasAnyError = subjectRows.any { it.hasError }
         val totalFull = subjectRows.sumOf { it.fullMarks }
         val totalObt = subjectRows.sumOf { it.totalObtained }
+        if (hasAnyError) {
+            binding.tvOverallSummary.setBackgroundColor(Color.parseColor("#FEE2E2"))
+            binding.tvOverallSummary.setTextColor(Color.parseColor("#DC2626"))
+            binding.tvOverallSummary.text = "ERROR: One or more marks exceed full marks! Fix red fields."
+            return
+        }
+        binding.tvOverallSummary.setBackgroundColor(Color.parseColor("#EFF6FF"))
+        binding.tvOverallSummary.setTextColor(Color.parseColor("#0F3D6E"))
         val res = GradeCalculator.calculate(totalObt, totalFull)
         binding.tvOverallSummary.text = String.format(
             "Total: %d / %d  •  %.2f%% (Round: %d%%)  •  Grade: %s (%s)",
@@ -278,6 +314,20 @@ class ResultPublishActivity : AppCompatActivity() {
             return
         }
 
+        val allErrors = subjectRows.flatMap { it.validationErrors() }
+        if (allErrors.isNotEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Invalid Marks Entered")
+                .setMessage(
+                    "Marks cannot be greater than Full Marks:\n\n" +
+                        allErrors.joinToString("\n") +
+                        "\n\nPlease fix the highlighted fields and try again."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
         val status = if (userRole == "ADMIN") "APPROVED" else "PENDING"
         val progress = binding.etProgress.text?.toString()?.trim().orEmpty()
         val attendance = binding.etAttendance.text?.toString()?.trim().orEmpty().ifBlank { "Regular" }
@@ -370,9 +420,7 @@ class ResultPublishActivity : AppCompatActivity() {
                 .groupBy { it.studentId }
                 .mapValues { (_, list) -> list.sumOf { it.obtainedMarks } }
             val myTotal = totalsByStudent[student.id] ?: 0
-            val rankNum = if (totalsByStudent.isNotEmpty()) {
-                totalsByStudent.values.count { it > myTotal } + 1
-            } else 0
+            val rankNum = GradeCalculator.calculateDenseRank(myTotal, totalsByStudent.values)
 
             val summary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
 
@@ -431,6 +479,7 @@ class ResultPublishActivity : AppCompatActivity() {
 
         private fun bindInput(
             holder: ViewHolder,
+            til: TextInputLayout,
             editText: EditText,
             currentVal: Int,
             maxVal: Int,
@@ -441,10 +490,13 @@ class ResultPublishActivity : AppCompatActivity() {
             if (editText.text?.toString() != text) {
                 editText.setText(text)
             }
+            til.error = if (currentVal > maxVal) "Max $maxVal" else null
+
             val watcher = object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    val v = (s?.toString()?.toIntOrNull() ?: 0).coerceIn(0, maxVal)
+                    val v = (s?.toString()?.toIntOrNull() ?: 0).coerceAtLeast(0)
+                    til.error = if (v > maxVal) "Max $maxVal" else null
                     onUpdate(v)
                 }
                 override fun afterTextChanged(s: Editable?) {}
@@ -479,25 +531,37 @@ class ResultPublishActivity : AppCompatActivity() {
             val oShort = if (item.term3OralLabel.equals("W.E.", true)) "W.E." else "3rd O"
             b.tilTerm3Oral.hint = "$oShort /${item.maxTerm3Oral}"
 
+            fun styleBadge() {
+                if (item.hasError) {
+                    b.tvGradeBadge.text = "ERROR: > Max"
+                    b.tvGradeBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
+                    b.tvGradeBadge.setTextColor(Color.parseColor("#DC2626"))
+                } else {
+                    b.tvGradeBadge.text = "${item.totalObtained}/${item.fullMarks} • ${item.grade}"
+                    b.tvGradeBadge.setBackgroundColor(Color.parseColor("#DCFCE7"))
+                    b.tvGradeBadge.setTextColor(Color.parseColor("#16A34A"))
+                }
+            }
+
             fun refreshBadge() {
-                b.tvGradeBadge.text = "${item.totalObtained}/${item.fullMarks} • ${item.grade}"
+                styleBadge()
                 onMarksChanged()
             }
 
-            bindInput(holder, b.etTerm1, item.term1Marks, item.maxTerm1) {
+            bindInput(holder, b.tilTerm1, b.etTerm1, item.term1Marks, item.maxTerm1) {
                 item.term1Marks = it; refreshBadge()
             }
-            bindInput(holder, b.etTerm2, item.term2Marks, item.maxTerm2) {
+            bindInput(holder, b.tilTerm2, b.etTerm2, item.term2Marks, item.maxTerm2) {
                 item.term2Marks = it; refreshBadge()
             }
-            bindInput(holder, b.etTerm3Written, item.term3WrittenMarks, item.maxTerm3Written) {
+            bindInput(holder, b.tilTerm3Written, b.etTerm3Written, item.term3WrittenMarks, item.maxTerm3Written) {
                 item.term3WrittenMarks = it; refreshBadge()
             }
-            bindInput(holder, b.etTerm3Oral, item.term3OralMarks, item.maxTerm3Oral) {
+            bindInput(holder, b.tilTerm3Oral, b.etTerm3Oral, item.term3OralMarks, item.maxTerm3Oral) {
                 item.term3OralMarks = it; refreshBadge()
             }
 
-            b.tvGradeBadge.text = "${item.totalObtained}/${item.fullMarks} • ${item.grade}"
+            styleBadge()
         }
 
         override fun getItemCount() = list.size

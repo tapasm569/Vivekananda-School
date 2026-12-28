@@ -46,6 +46,12 @@ object GradeCalculator {
         return GradeResult(safePct, rounded, grade, remark)
     }
 
+    // Tied scores share the same rank; next distinct lower score gets the next rank (e.g. 1st, 1st, 2nd)
+    fun calculateDenseRank(myTotal: Int, allTotals: Collection<Int>): Int {
+        if (allTotals.isEmpty()) return 0
+        return allTotals.distinct().count { it > myTotal } + 1
+    }
+
     fun formatRank(rank: Int): String {
         if (rank <= 0) return ""
         val mod100 = rank % 100

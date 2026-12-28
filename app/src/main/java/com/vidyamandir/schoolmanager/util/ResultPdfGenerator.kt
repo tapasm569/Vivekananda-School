@@ -90,7 +90,7 @@ class ResultPdfGenerator(private val context: Context) {
                 if (results.isEmpty()) continue
 
                 val myTotal = totalsByStudent[student.id] ?: 0
-                val rankNum = totalsByStudent.values.count { it > myTotal } + 1
+                val rankNum = GradeCalculator.calculateDenseRank(myTotal, totalsByStudent.values)
                 val posText = GradeCalculator.formatRank(rankNum)
 
                 val studentPhotoBmp = loadStudentPhotoBitmap(student.photoUri)
