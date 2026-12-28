@@ -366,8 +366,9 @@ class ResultPublishActivity : AppCompatActivity() {
 
         binding.btnSaveMarks.setOnClickListener {
             saveCurrentStudentMarks {
-                val msg = if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) "Saved & Approved!" else "Submitted for Admin approval!"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) {
+                    Toast.makeText(this, "Saved & Approved!", Toast.LENGTH_SHORT).show()
+                }
             }
         }
 
@@ -414,7 +415,8 @@ class ResultPublishActivity : AppCompatActivity() {
             return
         }
 
-        val status = if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) "APPROVED" else "PENDING"
+        // Only Admin (or a user explicitly granted Approve Marksheet permission) saves directly as APPROVED
+        val canAutoApprove = RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)
         val progress = binding.etProgress.text?.toString()?.trim().orEmpty()
         val attendance = binding.etAttendance.text?.toString()?.trim().orEmpty().ifBlank { "Regular" }
         val character = binding.etCharacter.text?.toString()?.trim().orEmpty().ifBlank { "Good" }
@@ -426,16 +428,16 @@ class ResultPublishActivity : AppCompatActivity() {
                 val savedResultsForSync = mutableListOf<ExamResult>()
                 var savedSummaryForSync: StudentExamSummary? = null
                 var recoveredSubjectsForSync: List<ExamSubject> = emptyList()
+                var pendingSubmittedCount = 0
 
                 db.withTransaction {
                     val dao = db.schoolDao()
 
-                    // If this exam had no persisted exam_subjects yet, save the active subjects too
                     if (dao.getSubjectsForExam(exam.id).isEmpty() && selectedExamSubjects.isNotEmpty()) {
                         val toSave = selectedExamSubjects.map { it.copy(id = 0, examId = exam.id) }
                         val ids = dao.insertExamSubjects(toSave)
-                        recoveredSubjectsForSync = toSave.mapIndexed { idx, s ->
-                            s.copy(id = ids.getOrNull(idx) ?: s.id)
+                        recoveredSubjectsForSync = toSave.mapIndexed { idx, sub ->
+                            sub.copy(id = ids.getOrNull(idx) ?: sub.id)
                         }
                     }
 
@@ -451,6 +453,33 @@ class ResultPublishActivity : AppCompatActivity() {
                         val t3o = if (row.hasTerm3Oral) row.term3OralMarks.coerceIn(0, row.maxTerm3Oral) else 0
                         val total = t1 + t2 + t3w + t3o
 
+                        val oldT1 = existing?.term1Marks ?: 0
+                        val oldT2 = existing?.term2Marks ?: 0
+                        val oldT3W = when {
+                            existing == null -> 0
+                            existing.term3WrittenMarks > 0 -> existing.term3WrittenMarks
+                            else -> existing.writtenMarks
+                        }
+                        val oldT3O = when {
+                            existing == null -> 0
+                            existing.term3OralMarks > 0 -> existing.term3OralMarks
+                            else -> existing.oralMarks
+                        }
+                        val marksChanged = existing == null ||
+                            t1 != oldT1 || t2 != oldT2 || t3w != oldT3W || t3o != oldT3O
+
+                        // For Teachers without approval rights:
+                        // - Skip untouched 0-mark rows so blank subjects don't flood Approval
+                        // - Skip unchanged subjects so previously approved subjects stay APPROVED
+                        // - Any newly entered or edited subject ALWAYS becomes PENDING for Admin approval
+                        if (!canAutoApprove) {
+                            if (existing == null && total == 0) return@forEach
+                            if (existing != null && !marksChanged) return@forEach
+                        }
+
+                        val newApprovalStatus = if (canAutoApprove) "APPROVED" else "PENDING"
+                        if (newApprovalStatus == "PENDING") pendingSubmittedCount++
+
                         val result = ExamResult(
                             id = existing?.id ?: 0,
                             studentId = student.id,
@@ -463,7 +492,7 @@ class ResultPublishActivity : AppCompatActivity() {
                             practicalMarks = 0,
                             grade = GradeCalculator.calculate(total, row.fullMarks).grade,
                             submittedByTeacher = loggedInTeacherName,
-                            approvalStatus = if (RoleGuard.hasPermission(this@ResultPublishActivity, RoleGuard.PERM_APPROVE_MARKSHEET)) "APPROVED" else (existing?.approvalStatus ?: status),
+                            approvalStatus = newApprovalStatus,
                             passMarks = row.passMarks,
                             term1Marks = t1,
                             term2Marks = t2,
@@ -500,7 +529,24 @@ class ResultPublishActivity : AppCompatActivity() {
                 savedResultsForSync.forEach { FirebaseSyncManager.syncExamResult(it) }
                 savedSummaryForSync?.let { FirebaseSyncManager.syncStudentExamSummary(it) }
 
-                withContext(Dispatchers.Main) { onComplete() }
+                withContext(Dispatchers.Main) {
+                    if (!canAutoApprove && pendingSubmittedCount == 0) {
+                        Toast.makeText(
+                            this@ResultPublishActivity,
+                            "No new or changed marks to submit for approval.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        if (!canAutoApprove) {
+                            Toast.makeText(
+                                this@ResultPublishActivity,
+                                "Submitted $pendingSubmittedCount subject(s) for Admin approval!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        onComplete()
+                    }
+                }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@ResultPublishActivity, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
