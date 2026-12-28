@@ -7,6 +7,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar
@@ -15,7 +16,9 @@ import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.ImageHelper
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,6 +31,8 @@ class StudentProfileActivity : AppCompatActivity() {
     private lateinit var editButton: Button
     private lateinit var photo: ImageView
     private lateinit var status: TextView
+    private lateinit var classUnitSpinner: Spinner
+    private val classUnitPairs = mutableListOf<Pair<String, String>>()
 
     private val pickImageLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -57,6 +62,7 @@ class StudentProfileActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
 
         db = AppDatabase.getDatabase(this, lifecycleScope)
 
@@ -163,8 +169,20 @@ class StudentProfileActivity : AppCompatActivity() {
 
         addField("admissionNo", "Admission Number")
         addField("name", "Student Name")
-        addField("className", "Class")
-        addField("section", "Section")
+
+        detailLayout.addView(TextView(this).apply {
+            text = "Class & Section"
+            textSize = 12f
+            setTextColor(Color.rgb(100, 116, 139))
+            setPadding(0, dp(10), 0, dp(3))
+        })
+        classUnitSpinner = Spinner(this).apply {
+            isEnabled = false
+            setBackgroundColor(Color.rgb(245, 247, 251))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        detailLayout.addView(classUnitSpinner, LinearLayout.LayoutParams(-1, dp(46)))
+
         addField("roll", "Roll Number", InputType.TYPE_CLASS_NUMBER)
         addField("father", "Father's Name")
         addField("mother", "Mother's Name")
@@ -202,6 +220,15 @@ class StudentProfileActivity : AppCompatActivity() {
         }
         content.addView(receiptButton)
 
+        val removeButton = Button(this).apply {
+            text = "Remove / Deactivate Student"
+            setTextColor(Color.rgb(220, 38, 38))
+            setOnClickListener { confirmDeactivateStudent() }
+        }
+        content.addView(removeButton, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
+
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -212,13 +239,18 @@ class StudentProfileActivity : AppCompatActivity() {
     private fun loadStudent() {
         val id = intent.getLongExtra("STUDENT_ID", -1L)
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                db.schoolDao().getStudentById(id)
+            val (result, classes) = withContext(Dispatchers.IO) {
+                Pair(
+                    db.schoolDao().getStudentById(id),
+                    db.schoolDao().getAllClasses().first()
+                )
             }
 
             if (result == null) {
-                Toast.makeText(this@StudentProfileActivity,
-                    "Student record not found", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this@StudentProfileActivity,
+                    "Student record not found", Toast.LENGTH_LONG
+                ).show()
                 finish()
                 return@launch
             }
@@ -228,10 +260,32 @@ class StudentProfileActivity : AppCompatActivity() {
                 result.photoUri, photo, android.R.drawable.sym_def_app_icon
             )
 
+            classUnitPairs.clear()
+            classes.forEach { cls ->
+                cls.getDisplayUnits().forEach { unit ->
+                    classUnitPairs.add(unit)
+                }
+            }
+            val currentPair = Pair(result.className, result.section)
+            if (classUnitPairs.none { it.first.equals(currentPair.first, true) && it.second.equals(currentPair.second, true) }) {
+                classUnitPairs.add(0, currentPair)
+            }
+            val labels = classUnitPairs.map { (cls, sec) ->
+                if (sec.isNotBlank()) "$cls (Sec $sec)" else cls
+            }
+            val spinnerAdapter = ArrayAdapter(
+                this@StudentProfileActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                labels
+            )
+            classUnitSpinner.adapter = spinnerAdapter
+            val matchedIndex = classUnitPairs.indexOfFirst {
+                it.first.equals(currentPair.first, true) && it.second.equals(currentPair.second, true)
+            }.coerceAtLeast(0)
+            classUnitSpinner.setSelection(matchedIndex)
+
             fields["admissionNo"]?.setText(result.admissionNo)
             fields["name"]?.setText(result.fullName)
-            fields["className"]?.setText(result.className)
-            fields["section"]?.setText(result.section)
             fields["roll"]?.setText(result.rollNo.toString())
             fields["father"]?.setText(result.fatherName)
             fields["mother"]?.setText(result.motherName)
@@ -245,6 +299,11 @@ class StudentProfileActivity : AppCompatActivity() {
 
     private fun setEditing(enabled: Boolean) {
         editing = enabled
+        classUnitSpinner.isEnabled = enabled
+        classUnitSpinner.setBackgroundColor(
+            if (enabled) Color.rgb(239, 246, 255)
+            else Color.rgb(245, 247, 251)
+        )
         fields.forEach { (key, field) ->
             field.isEnabled = enabled && key != "admissionNo"
             field.setBackgroundColor(
@@ -269,15 +328,19 @@ class StudentProfileActivity : AppCompatActivity() {
         val month = value("month").toIntOrNull()
 
         if (name.isBlank() || phone.isBlank() || fee == null ||
-            fee < 0 || roll == null || month == null || month !in 1..12) {
+            fee < 0 || roll == null || month == null || month !in 1..12
+        ) {
             Toast.makeText(this, "Please check the entered details", Toast.LENGTH_LONG).show()
             return
         }
 
+        val selectedUnit = classUnitPairs.getOrNull(classUnitSpinner.selectedItemPosition)
+            ?: Pair(old.className, old.section)
+
         val updated = old.copy(
             fullName = name,
-            className = value("className"),
-            section = value("section"),
+            className = selectedUnit.first,
+            section = selectedUnit.second,
             rollNo = roll,
             fatherName = value("father"),
             motherName = value("mother"),
@@ -296,12 +359,36 @@ class StudentProfileActivity : AppCompatActivity() {
                 }
                 student = updated
                 setEditing(false)
-                Toast.makeText(this@StudentProfileActivity,
-                    "Student details updated & synced to cloud!", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this@StudentProfileActivity,
+                    "Student details updated & synced to cloud!", Toast.LENGTH_LONG
+                ).show()
             } catch (e: Exception) {
-                Toast.makeText(this@StudentProfileActivity,
-                    "Update failed: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this@StudentProfileActivity,
+                    "Update failed: ${e.message}", Toast.LENGTH_LONG
+                ).show()
             }
         }
+    }
+
+    private fun confirmDeactivateStudent() {
+        val s = student ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Remove ${s.fullName}?")
+            .setMessage("This marks ${s.fullName} as inactive and hides them from active lists, fee dues, and exams while keeping past receipts safe. Continue?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Remove") { _, _ ->
+                lifecycleScope.launch {
+                    val inactive = s.copy(isActive = false)
+                    withContext(Dispatchers.IO) {
+                        db.schoolDao().updateStudent(inactive)
+                        FirebaseSyncManager.syncStudent(inactive)
+                    }
+                    Toast.makeText(this@StudentProfileActivity, "${s.fullName} removed", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+            }
+            .show()
     }
 }

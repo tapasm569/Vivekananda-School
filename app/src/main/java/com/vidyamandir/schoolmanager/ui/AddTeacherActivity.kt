@@ -11,7 +11,10 @@ import com.vidyamandir.schoolmanager.data.Teacher
 import com.vidyamandir.schoolmanager.databinding.ActivityAddTeacherBinding
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.ImageHelper
+import com.vidyamandir.schoolmanager.util.PasswordHelper
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -38,6 +41,8 @@ class AddTeacherActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
+
         binding = ActivityAddTeacherBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -62,16 +67,30 @@ class AddTeacherActivity : AppCompatActivity() {
         val phone = binding.etTeacherPhone.text?.toString()?.trim() ?: ""
         val password = binding.etTeacherPassword.text?.toString()?.trim() ?: ""
 
-        if (name.isEmpty() || phone.isEmpty() || password.isEmpty()) {
-            Toast.makeText(this, "Please enter Name, Contact Number, and Password", Toast.LENGTH_SHORT).show()
+        if (name.isEmpty() || phone.isEmpty() || password.length < 4) {
+            Toast.makeText(this, "Enter Name, Contact Number, and Password (min 4 chars)", Toast.LENGTH_SHORT).show()
             return
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
+            val duplicate = db.schoolDao().getAllTeachers().first().any {
+                PasswordHelper.matches(password, it.password)
+            }
+            if (duplicate) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        this@AddTeacherActivity,
+                        "That password is already used by another teacher. Pick a unique password.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                return@launch
+            }
+
             val teacher = Teacher(
                 name = name,
                 phone = phone,
-                password = password,
+                password = PasswordHelper.hash(password),
                 photoUri = base64PhotoData
             )
             val insertedId = db.schoolDao().insertTeacher(teacher)

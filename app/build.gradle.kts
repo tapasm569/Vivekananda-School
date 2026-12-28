@@ -13,8 +13,8 @@ android {
         applicationId = "com.vidyamandir.schoolmanager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "2.3"
+        versionCode = 15
+        versionName = "2.4"
     }
 
     signingConfigs {
@@ -67,4 +67,5 @@ dependencies {
     // Firebase BOM and Realtime Database
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-database")
+    implementation("com.google.firebase:firebase-auth")
 }

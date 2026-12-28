@@ -1,5 +1,7 @@
 package com.vidyamandir.schoolmanager.ui
 
+import com.vidyamandir.schoolmanager.util.RoleGuard
+
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -31,6 +33,7 @@ class StudentManagementActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
         binding = ActivityStudentManagementBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

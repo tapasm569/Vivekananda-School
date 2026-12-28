@@ -1,5 +1,7 @@
 package com.vidyamandir.schoolmanager.ui
 
+import com.vidyamandir.schoolmanager.util.RoleGuard
+
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -46,6 +48,7 @@ class WhatsAppMessageActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
 
         binding = ActivityWhatsappBroadcastBinding.inflate(layoutInflater)
         setContentView(binding.root)

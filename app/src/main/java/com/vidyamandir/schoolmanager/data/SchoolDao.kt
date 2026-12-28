@@ -64,6 +64,18 @@ interface SchoolDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTeacher(teacher: Teacher): Long
 
+    @Update
+    suspend fun updateTeacher(teacher: Teacher)
+
+    @Delete
+    suspend fun deleteTeacher(teacher: Teacher)
+
+    @Query("DELETE FROM teachers WHERE id NOT IN (:ids)")
+    suspend fun deleteTeachersNotIn(ids: List<Long>)
+
+    @Query("DELETE FROM teachers")
+    suspend fun deleteAllTeachers()
+
     @Query("SELECT * FROM teachers ORDER BY name ASC")
     fun getAllTeachers(): Flow<List<Teacher>>
 

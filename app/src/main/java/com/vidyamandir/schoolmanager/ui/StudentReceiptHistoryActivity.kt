@@ -1,5 +1,7 @@
 package com.vidyamandir.schoolmanager.ui
 
+import com.vidyamandir.schoolmanager.util.RoleGuard
+
 import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
@@ -66,6 +68,7 @@ class StudentReceiptHistoryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
 
         db = AppDatabase.getDatabase(this, lifecycleScope)
 

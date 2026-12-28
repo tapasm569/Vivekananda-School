@@ -1,5 +1,7 @@
 package com.vidyamandir.schoolmanager.ui
 
+import com.vidyamandir.schoolmanager.util.RoleGuard
+
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -89,6 +91,7 @@ class SetExamsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
         binding = ActivitySetExamsBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

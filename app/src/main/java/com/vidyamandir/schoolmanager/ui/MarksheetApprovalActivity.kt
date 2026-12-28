@@ -1,5 +1,7 @@
 package com.vidyamandir.schoolmanager.ui
 
+import com.vidyamandir.schoolmanager.util.RoleGuard
+
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -32,6 +34,7 @@ class MarksheetApprovalActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
         binding = ActivityStudentManagementBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

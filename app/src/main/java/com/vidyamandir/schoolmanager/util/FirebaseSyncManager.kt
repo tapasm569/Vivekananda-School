@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.*
 import com.vidyamandir.schoolmanager.data.*
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +29,8 @@ object FirebaseSyncManager {
     const val DATABASE_URL = "https://vidyamandir-a3340-default-rtdb.asia-southeast1.firebasedatabase.app"
 
     private var rtdbInstance: FirebaseDatabase? = null
-    private var initialized = false
+    @Volatile private var initialized = false
+    @Volatile private var listenersStarted = false
 
     fun getDatabase(): FirebaseDatabase {
         rtdbInstance?.let { return it }
@@ -39,16 +41,81 @@ object FirebaseSyncManager {
 
     fun init(context: Context) {
         if (initialized) return
+        val appContext = context.applicationContext
         try {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                FirebaseApp.initializeApp(appContext)
             }
             getDatabase()
             initialized = true
-            startRealtimeListener(context)
+
+            val auth = FirebaseAuth.getInstance()
+            if (auth.currentUser != null) {
+                startRealtimeListenerOnce(appContext)
+            } else {
+                auth.signInAnonymously()
+                    .addOnCompleteListener { task ->
+                        if (task.isSuccessful) {
+                            Log.d(TAG, "Firebase anonymous auth active (uid=${auth.currentUser?.uid})")
+                        } else {
+                            Log.w(TAG, "Anonymous auth unavailable (enable it in Firebase Console): ${task.exception?.message}")
+                        }
+                        startRealtimeListenerOnce(appContext)
+                    }
+            }
             Log.d(TAG, "Connected to Firebase RTDB: $DATABASE_URL")
         } catch (e: Exception) {
             Log.e(TAG, "Firebase initialization error: ${e.message}", e)
+        }
+    }
+
+    private fun startRealtimeListenerOnce(context: Context) {
+        synchronized(this) {
+            if (listenersStarted) return
+            listenersStarted = true
+        }
+        startRealtimeListener(context)
+    }
+
+    // Ensures Firebase anonymous auth + pulls latest school_profile & teachers on clear-data login
+    suspend fun refreshAuthData(context: Context): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val appContext = context.applicationContext
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                FirebaseApp.initializeApp(appContext)
+            }
+            val auth = FirebaseAuth.getInstance()
+            if (auth.currentUser == null) {
+                runCatching { Tasks.await(auth.signInAnonymously(), 6, TimeUnit.SECONDS) }
+            }
+            val rtdb = getDatabase()
+            val profileSnap = Tasks.await(rtdb.getReference("school_profile").get(), 8, TimeUnit.SECONDS)
+            if (profileSnap.exists()) {
+                val prefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                profileSnap.children.forEach { child ->
+                    val k = child.key ?: return@forEach
+                    val v = child.value?.toString() ?: return@forEach
+                    editor.putString(k, v)
+                }
+                editor.apply()
+            }
+            val teachersSnap = Tasks.await(rtdb.getReference("teachers").get(), 8, TimeUnit.SECONDS)
+            val teachers = teachersSnap.children.mapNotNull { it.getValue(Teacher::class.java) }
+            val scope = CoroutineScope(Dispatchers.IO)
+            val dao = AppDatabase.getDatabase(appContext, scope).schoolDao()
+            syncMutex.withLock {
+                if (teachers.isEmpty()) {
+                    if (teachersSnap.exists()) dao.deleteAllTeachers()
+                } else {
+                    teachers.forEach { dao.insertTeacher(it) }
+                    dao.deleteTeachersNotIn(teachers.map { it.id })
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "refreshAuthData failed: ${e.message}")
+            false
         }
     }
 
@@ -57,7 +124,6 @@ object FirebaseSyncManager {
         val appContext = context.applicationContext
         val scope = CoroutineScope(Dispatchers.IO)
 
-        // Always resolve the live Room DAO so listeners survive Backup Restore (AppDatabase.closeDatabase())
         fun currentDao(): SchoolDao = AppDatabase.getDatabase(appContext, scope).schoolDao()
 
         fun <T : Any> listenList(
@@ -105,9 +171,14 @@ object FirebaseSyncManager {
             }
         }
 
-        listenList("teachers", Teacher::class.java) { dao, teachers ->
+        listenList("teachers", Teacher::class.java, allowEmpty = true) { dao, teachers ->
             syncMutex.withLock {
-                teachers.forEach { dao.insertTeacher(it) }
+                if (teachers.isEmpty()) {
+                    dao.deleteAllTeachers()
+                } else {
+                    teachers.forEach { dao.insertTeacher(it) }
+                    dao.deleteTeachersNotIn(teachers.map { it.id })
+                }
             }
         }
 
@@ -225,12 +296,14 @@ object FirebaseSyncManager {
                 val rules = dao.getAllLateFeeRules()
 
                 val profilePrefs = context.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+                val rawPass = profilePrefs.getString("admin_password", "India360@") ?: "India360@"
+                val safePass = PasswordHelper.hash(rawPass)
                 val profileMap = mapOf(
                     "school_name" to (profilePrefs.getString("school_name", "Vivekananda Vidyamandir") ?: "Vivekananda Vidyamandir"),
                     "contact_number" to (profilePrefs.getString("contact_number", "") ?: ""),
                     "email" to (profilePrefs.getString("email", "") ?: ""),
                     "address" to (profilePrefs.getString("address", "") ?: ""),
-                    "admin_password" to (profilePrefs.getString("admin_password", "India360@") ?: "India360@")
+                    "admin_password" to safePass
                 )
 
                 val rootUpdate = hashMapOf<String, Any?>(
@@ -287,7 +360,10 @@ object FirebaseSyncManager {
                             }
 
                             val teachers = snapshot.child("teachers").children.mapNotNull { it.getValue(Teacher::class.java) }
-                            teachers.forEach { dao.insertTeacher(it) }
+                            if (teachers.isNotEmpty()) {
+                                teachers.forEach { dao.insertTeacher(it) }
+                                dao.deleteTeachersNotIn(teachers.map { it.id })
+                            }
 
                             val students = snapshot.child("students").children.mapNotNull { it.getValue(Student::class.java) }
                             students.forEach { dao.insertStudent(it) }
@@ -360,12 +436,13 @@ object FirebaseSyncManager {
     fun syncSchoolProfile(context: Context) {
         try {
             val prefs = context.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+            val rawPass = prefs.getString("admin_password", "India360@") ?: "India360@"
             val profileMap = mapOf(
                 "school_name" to (prefs.getString("school_name", "Vivekananda Vidyamandir") ?: "Vivekananda Vidyamandir"),
                 "contact_number" to (prefs.getString("contact_number", "") ?: ""),
                 "email" to (prefs.getString("email", "") ?: ""),
                 "address" to (prefs.getString("address", "") ?: ""),
-                "admin_password" to (prefs.getString("admin_password", "India360@") ?: "India360@")
+                "admin_password" to PasswordHelper.hash(rawPass)
             )
             getDatabase().getReference("school_profile").setValue(profileMap)
         } catch (_: Exception) {}
@@ -403,6 +480,13 @@ object FirebaseSyncManager {
         if (teacher.id <= 0L) return
         try {
             getDatabase().getReference("teachers").child(teacher.id.toString()).setValue(teacher)
+        } catch (_: Exception) {}
+    }
+
+    fun deleteTeacher(teacherId: Long) {
+        if (teacherId <= 0L) return
+        try {
+            getDatabase().getReference("teachers").child(teacherId.toString()).removeValue()
         } catch (_: Exception) {}
     }
 

@@ -32,6 +32,7 @@ import com.vidyamandir.schoolmanager.databinding.ActivityResultPublishBinding
 import com.vidyamandir.schoolmanager.databinding.ItemPublishMarkInputBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -119,9 +120,20 @@ class ResultPublishActivity : AppCompatActivity() {
         db = AppDatabase.getDatabase(this, lifecycleScope)
         binding.toolbar.setNavigationOnClickListener { finish() }
 
-        val prefs = getSharedPreferences("vv_auth_session", Context.MODE_PRIVATE)
-        userRole = prefs.getString("session_role", "ADMIN") ?: "ADMIN"
-        loggedInTeacherName = prefs.getString("teacher_name", "Admin") ?: "Admin"
+        val currentRole = RoleGuard.getRole(this)
+        if (currentRole == null) {
+            startActivity(Intent(this, LoginActivity::class.java))
+            finish()
+            return
+        }
+        userRole = currentRole
+        loggedInTeacherName = if (userRole == RoleGuard.ROLE_ADMIN) "Admin" else RoleGuard.getTeacherName(this)
+        if (userRole != RoleGuard.ROLE_ADMIN) {
+            binding.toolbar.title = "Submit 3-Term Marks (Teacher)"
+            binding.btnGeneratePdf.visibility = View.GONE
+            binding.btnSaveMarks.text = "Submit"
+            binding.btnSaveAndNext.text = "Submit & Next"
+        }
 
         adapter = PublishMarkAdapter(subjectRows, { activeTermMode }) {
             updateOverallSummary()

@@ -14,6 +14,8 @@ import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import com.vidyamandir.schoolmanager.util.SchoolDataBackup
 import com.vidyamandir.schoolmanager.util.AppUpdateChecker
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.PasswordHelper
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import com.vidyamandir.schoolmanager.data.ExamDefinition
 import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.data.AppDatabase
@@ -76,6 +78,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requireAdmin(this)) return
 
         FirebaseSyncManager.init(this)
 
@@ -559,7 +562,7 @@ class MainActivity : AppCompatActivity() {
                         )
 
                     if (newPassword.isNotEmpty()) {
-                        editor.putString("admin_password", newPassword)
+                        editor.putString("admin_password", PasswordHelper.hash(newPassword))
                     }
 
                     editor.apply()
