@@ -247,6 +247,9 @@
                 android:layout_weight="0.9"
                 android:layout_marginEnd="4dp"
                 android:text="Save"
+                android:maxLines="1"
+                android:textSize="12sp"
+                android:paddingHorizontal="6dp"
                 android:textColor="#0F3D6E"
                 app:cornerRadius="10dp"
                 app:strokeColor="#0F3D6E" />
@@ -258,6 +261,9 @@
                 android:layout_weight="1.3"
                 android:layout_marginHorizontal="4dp"
                 android:text="Save &amp; Next"
+                android:maxLines="1"
+                android:textSize="12sp"
+                android:paddingHorizontal="6dp"
                 android:textStyle="bold"
                 app:backgroundTint="#0F3D6E"
                 app:cornerRadius="10dp" />
@@ -269,6 +275,9 @@
                 android:layout_weight="1.1"
                 android:layout_marginStart="4dp"
                 android:text="Print PDF"
+                android:maxLines="1"
+                android:textSize="12sp"
+                android:paddingHorizontal="6dp"
                 android:textStyle="bold"
                 app:backgroundTint="#D97706"
                 app:cornerRadius="10dp" />

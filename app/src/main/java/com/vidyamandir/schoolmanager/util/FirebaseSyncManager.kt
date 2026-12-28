@@ -11,10 +11,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 object FirebaseSyncManager {
+    private val syncMutex = Mutex()
+    @Volatile private var cachedExamSubjects: List<ExamSubject> = emptyList()
+    @Volatile private var cachedExamSubjectComponents: List<ExamSubjectComponent> = emptyList()
+    @Volatile private var cachedExamResults: List<ExamResult> = emptyList()
+    @Volatile private var cachedExamResultComponents: List<ExamResultComponent> = emptyList()
+    @Volatile private var cachedSummaries: List<StudentExamSummary> = emptyList()
+
     private const val TAG = "FirebaseSyncManager"
     const val DATABASE_URL = "https://vidyamandir-a3340-default-rtdb.asia-southeast1.firebasedatabase.app"
 
@@ -85,30 +94,58 @@ object FirebaseSyncManager {
         }
 
         listenList("students", Student::class.java) { students ->
-            students.forEach { dao.insertStudent(it) }
+            syncMutex.withLock {
+                students.forEach { dao.insertStudent(it) }
+                if (cachedExamResults.isNotEmpty()) dao.insertResults(cachedExamResults)
+                if (cachedExamResultComponents.isNotEmpty()) dao.insertExamResultComponents(cachedExamResultComponents)
+                if (cachedSummaries.isNotEmpty()) dao.insertStudentExamSummaries(cachedSummaries)
+            }
+        }
         }
 
         listenList("exams", ExamDefinition::class.java) { exams ->
-            exams.forEach { dao.insertExam(it) }
+            syncMutex.withLock {
+                exams.forEach { dao.insertExam(it) }
+                if (cachedExamSubjects.isNotEmpty()) dao.insertExamSubjects(cachedExamSubjects)
+                if (cachedExamSubjectComponents.isNotEmpty()) dao.insertExamSubjectComponents(cachedExamSubjectComponents)
+            }
+        }
         }
 
         listenList("exam_subjects", ExamSubject::class.java) { subjects ->
-            dao.insertExamSubjects(subjects)
+            syncMutex.withLock {
+                cachedExamSubjects = subjects
+                dao.insertExamSubjects(subjects)
+                if (cachedExamSubjectComponents.isNotEmpty()) dao.insertExamSubjectComponents(cachedExamSubjectComponents)
+            }
         }
 
         listenList("exam_subject_components", ExamSubjectComponent::class.java) { components ->
-            dao.insertExamSubjectComponents(components)
+            syncMutex.withLock {
+                cachedExamSubjectComponents = components
+                dao.insertExamSubjectComponents(components)
+            }
         }
 
         listenList("exam_results", ExamResult::class.java) { results ->
-            dao.insertResults(results)
+            syncMutex.withLock {
+                cachedExamResults = results
+                dao.insertResults(results)
+                if (cachedExamResultComponents.isNotEmpty()) dao.insertExamResultComponents(cachedExamResultComponents)
+            }
         }
 
         listenList("exam_result_components", ExamResultComponent::class.java) { components ->
-            dao.insertExamResultComponents(components)
+            syncMutex.withLock {
+                cachedExamResultComponents = components
+                dao.insertExamResultComponents(components)
+            }
         }
         listenList("student_exam_summaries", StudentExamSummary::class.java) { summaries ->
-            dao.insertStudentExamSummaries(summaries)
+            syncMutex.withLock {
+                cachedSummaries = summaries
+                dao.insertStudentExamSummaries(summaries)
+            }
         }
 
         listenList("fee_payments", FeePayment::class.java) { payments ->

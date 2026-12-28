@@ -34,6 +34,7 @@ import com.vidyamandir.schoolmanager.domain.GradeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,6 +104,7 @@ class ResultPublishActivity : AppCompatActivity() {
     private var selectedExamSubjects: List<ExamSubject> = emptyList()
     private var classStudents: List<Student> = emptyList()
     private var currentStudentIndex = 0
+    private var subjectsObserveJob: Job? = null
 
     private val subjectRows = mutableListOf<PublishSubjectRow>()
     private var userRole = "ADMIN"
@@ -165,21 +167,96 @@ class ResultPublishActivity : AppCompatActivity() {
         }
     }
 
+    private fun buildFallbackSubject(examId: Long, name: String): ExamSubject {
+        val clean = name.trim()
+        val lower = clean.lowercase()
+        return when {
+            lower.contains("math") -> ExamSubject(
+                examId = examId, subjectName = clean, fullMarks = 100, passMarks = 40,
+                hasWritten = true, maxWritten = 50, hasOral = false, maxOral = 0,
+                hasTerm1 = true, maxTerm1 = 20, hasTerm2 = true, maxTerm2 = 30,
+                hasTerm3Written = true, maxTerm3Written = 50, hasTerm3Oral = false, maxTerm3Oral = 0
+            )
+            lower.contains("draw") -> ExamSubject(
+                examId = examId, subjectName = clean, fullMarks = 50, passMarks = 20,
+                hasWritten = true, maxWritten = 50, hasOral = false, maxOral = 0,
+                hasTerm1 = false, maxTerm1 = 0, hasTerm2 = false, maxTerm2 = 0,
+                hasTerm3Written = true, maxTerm3Written = 50, hasTerm3Oral = false, maxTerm3Oral = 0
+            )
+            lower.contains("drill") || lower.contains("work") -> ExamSubject(
+                examId = examId, subjectName = clean, fullMarks = 50, passMarks = 20,
+                hasWritten = true, maxWritten = 25, hasOral = true, maxOral = 25,
+                hasTerm1 = false, maxTerm1 = 0, hasTerm2 = false, maxTerm2 = 0,
+                hasTerm3Written = true, maxTerm3Written = 25, hasTerm3Oral = true, maxTerm3Oral = 25,
+                term3WrittenLabel = "Drill", term3OralLabel = "W.E."
+            )
+            else -> ExamSubject(
+                examId = examId, subjectName = clean, fullMarks = 100, passMarks = 40,
+                hasWritten = true, maxWritten = 40, hasOral = true, maxOral = 10,
+                hasTerm1 = true, maxTerm1 = 20, hasTerm2 = true, maxTerm2 = 30,
+                hasTerm3Written = true, maxTerm3Written = 40, hasTerm3Oral = true, maxTerm3Oral = 10
+            )
+        }
+    }
+
     private fun onExamChosen(exam: ExamDefinition) {
         selectedExam = exam
         binding.tvTargetClassBanner.text = "Class: ${exam.targetClass} • Session: ${exam.academicYear} • Date: ${exam.examDate}"
 
-        lifecycleScope.launch(Dispatchers.IO) {
+        subjectsObserveJob?.cancel()
+        subjectsObserveJob = lifecycleScope.launch {
             val dao = db.schoolDao()
-            selectedExamSubjects = dao.getSubjectsForExam(exam.id)
-            val allStudents = dao.getAllActiveStudents().first()
-            classStudents = allStudents.filter {
-                it.displayClass.equals(exam.targetClass, ignoreCase = true)
-            }.sortedBy { it.rollNo }
+            val studentsForClass = withContext(Dispatchers.IO) {
+                dao.getAllActiveStudents().first()
+                    .filter { it.displayClass.equals(exam.targetClass, ignoreCase = true) }
+                    .sortedBy { it.rollNo }
+            }
+            classStudents = studentsForClass
+            if (classStudents.isNotEmpty()) {
+                val studentNames = classStudents.map { "${it.fullName} (Roll ${it.rollNo})" }
+                val studentAdapter = ArrayAdapter(this@ResultPublishActivity, android.R.layout.simple_dropdown_item_1line, studentNames)
+                binding.actvStudentSelect.setAdapter(studentAdapter)
+                binding.actvStudentSelect.setText(studentNames[0], false)
+                currentStudentIndex = 0
+            } else {
+                binding.actvStudentSelect.setText("", false)
+                Toast.makeText(this@ResultPublishActivity, "No active students in ${exam.targetClass}", Toast.LENGTH_SHORT).show()
+            }
 
-            withContext(Dispatchers.Main) {
+            // Live-observe exam_subjects so synced subjects pop in automatically after clear-data
+            dao.observeSubjectsForExam(exam.id).collect { syncedSubjects ->
+                val effectiveSubjects = if (syncedSubjects.isNotEmpty()) {
+                    syncedSubjects
+                } else {
+                    // Fallback recovery from existing exam_results or class subject config
+                    withContext(Dispatchers.IO) {
+                        val existingResults = dao.getResultsForExam(exam.examName, exam.academicYear)
+                        val fromResults = existingResults
+                            .map { it.subjectName.trim() }
+                            .filter { it.isNotBlank() }
+                            .distinctBy { it.lowercase() }
+                        if (fromResults.isNotEmpty()) {
+                            fromResults.map { buildFallbackSubject(exam.id, it) }
+                        } else {
+                            val baseClassName = exam.targetClass.substringBefore(" (Sec").trim()
+                            val cls = dao.getClassByName(baseClassName)
+                            val fromClass = cls?.subjects.orEmpty()
+                                .split(",")
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() }
+                                .distinctBy { it.lowercase() }
+                            if (fromClass.isNotEmpty()) {
+                                fromClass.map { buildFallbackSubject(exam.id, it) }
+                            } else {
+                                GradeCalculator.STANDARD_SCHOOL_SUBJECTS.map { buildFallbackSubject(exam.id, it) }
+                            }
+                        }
+                    }
+                }
+
+                selectedExamSubjects = effectiveSubjects
                 subjectRows.clear()
-                selectedExamSubjects.forEach { s ->
+                effectiveSubjects.forEach { s ->
                     subjectRows.add(
                         PublishSubjectRow(
                             subjectName = s.subjectName,
@@ -200,17 +277,8 @@ class ResultPublishActivity : AppCompatActivity() {
                 }
                 adapter.notifyDataSetChanged()
                 updateOverallSummary()
-
                 if (classStudents.isNotEmpty()) {
-                    val studentNames = classStudents.map { "${it.fullName} (Roll ${it.rollNo})" }
-                    val studentAdapter = ArrayAdapter(this@ResultPublishActivity, android.R.layout.simple_dropdown_item_1line, studentNames)
-                    binding.actvStudentSelect.setAdapter(studentAdapter)
-                    binding.actvStudentSelect.setText(studentNames[0], false)
-                    currentStudentIndex = 0
                     loadCurrentStudentMarks()
-                } else {
-                    binding.actvStudentSelect.setText("", false)
-                    Toast.makeText(this@ResultPublishActivity, "No active students in ${exam.targetClass}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -338,9 +406,19 @@ class ResultPublishActivity : AppCompatActivity() {
             try {
                 val savedResultsForSync = mutableListOf<ExamResult>()
                 var savedSummaryForSync: StudentExamSummary? = null
+                var recoveredSubjectsForSync: List<ExamSubject> = emptyList()
 
                 db.withTransaction {
                     val dao = db.schoolDao()
+
+                    // If this exam had no persisted exam_subjects yet, save the active subjects too
+                    if (dao.getSubjectsForExam(exam.id).isEmpty() && selectedExamSubjects.isNotEmpty()) {
+                        val toSave = selectedExamSubjects.map { it.copy(id = 0, examId = exam.id) }
+                        val ids = dao.insertExamSubjects(toSave)
+                        recoveredSubjectsForSync = toSave.mapIndexed { idx, s ->
+                            s.copy(id = ids.getOrNull(idx) ?: s.id)
+                        }
+                    }
 
                     subjectRows.distinctBy { it.subjectName.trim().lowercase() }.forEach { row ->
                         val subjectName = row.subjectName.trim()
@@ -399,6 +477,7 @@ class ResultPublishActivity : AppCompatActivity() {
                     savedSummaryForSync = summaryObj.copy(id = savedSummaryId)
                 }
 
+                recoveredSubjectsForSync.forEach { FirebaseSyncManager.syncExamSubject(it) }
                 savedResultsForSync.forEach { FirebaseSyncManager.syncExamResult(it) }
                 savedSummaryForSync?.let { FirebaseSyncManager.syncStudentExamSummary(it) }
 

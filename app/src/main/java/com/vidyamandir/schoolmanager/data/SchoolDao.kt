@@ -145,6 +145,9 @@ interface SchoolDao {
     @Query("SELECT * FROM exam_subjects WHERE examId = :examId ORDER BY id ASC")
     suspend fun getSubjectsForExam(examId: Long): List<ExamSubject>
 
+    @Query("SELECT * FROM exam_subjects WHERE examId = :examId ORDER BY id ASC")
+    fun observeSubjectsForExam(examId: Long): Flow<List<ExamSubject>>
+
     @Delete
     suspend fun deleteExam(exam: ExamDefinition)
 
@@ -269,7 +272,7 @@ interface SchoolDao {
     @Query("UPDATE exam_results SET approvalStatus = :status WHERE id = :id")
     suspend fun updateMarksheetStatus(id: Long, status: String)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertExamSubjectComponents(components: List<ExamSubjectComponent>)
 
     @Query("SELECT * FROM exam_subject_components WHERE examSubjectId = :subjectId ORDER BY position ASC")
@@ -278,7 +281,7 @@ interface SchoolDao {
     @Query("DELETE FROM exam_result_components WHERE examResultId = :resultId")
     suspend fun deleteExamResultComponents(resultId: Long)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertExamResultComponents(components: List<ExamResultComponent>)
 
     @Query("SELECT * FROM exam_result_components WHERE examResultId = :resultId ORDER BY position ASC")
