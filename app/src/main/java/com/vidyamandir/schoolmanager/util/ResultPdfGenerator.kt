@@ -3,6 +3,8 @@ package com.vidyamandir.schoolmanager.util
 import android.content.Context
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.util.Base64
 import com.vidyamandir.schoolmanager.data.ExamResult
 import com.vidyamandir.schoolmanager.data.ExamResultComponent
 import com.vidyamandir.schoolmanager.data.ExamSubject
@@ -33,9 +35,10 @@ class ResultPdfGenerator(private val context: Context) {
         val document = PdfDocument()
         val logoBmp = loadLogoBitmap()
         val classroomBmp = loadClassroomBitmap()
+        val studentPhotoBmp = loadStudentPhotoBitmap(student.photoUri)
         try {
             val page1 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, 1).create())
-            drawPageOne(page1.canvas, student, academicYear, logoBmp, classroomBmp)
+            drawPageOne(page1.canvas, student, academicYear, logoBmp, classroomBmp, studentPhotoBmp)
             document.finishPage(page1)
 
             val page2 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, 2).create())
@@ -48,6 +51,7 @@ class ResultPdfGenerator(private val context: Context) {
             outputFile.parentFile?.mkdirs()
             FileOutputStream(outputFile).use { document.writeTo(it) }
         } finally {
+            studentPhotoBmp?.recycle()
             logoBmp?.recycle()
             classroomBmp?.recycle()
             document.close()
@@ -89,9 +93,14 @@ class ResultPdfGenerator(private val context: Context) {
                 val rankNum = totalsByStudent.values.count { it > myTotal } + 1
                 val posText = GradeCalculator.formatRank(rankNum)
 
-                val page1 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, pageNumber++).create())
-                drawPageOne(page1.canvas, student, academicYear, logoBmp, classroomBmp)
-                document.finishPage(page1)
+                val studentPhotoBmp = loadStudentPhotoBitmap(student.photoUri)
+                try {
+                    val page1 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, pageNumber++).create())
+                    drawPageOne(page1.canvas, student, academicYear, logoBmp, classroomBmp, studentPhotoBmp)
+                    document.finishPage(page1)
+                } finally {
+                    studentPhotoBmp?.recycle()
+                }
 
                 val page2 = document.startPage(PdfDocument.PageInfo.Builder(a4Width, a4Height, pageNumber++).create())
                 drawPageTwo(
@@ -129,12 +138,71 @@ class ResultPdfGenerator(private val context: Context) {
         return if (resId != 0) BitmapFactory.decodeResource(context.resources, resId) else null
     }
 
+    private fun loadStudentPhotoBitmap(photoUri: String?): Bitmap? {
+        if (photoUri.isNullOrBlank()) return null
+        val trimmed = photoUri.trim()
+        return try {
+            if (trimmed.startsWith("content://") || trimmed.startsWith("file://")) {
+                context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+            } else {
+                val cleanBase64 = if (trimmed.contains(",")) trimmed.substringAfter(",") else trimmed
+                val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun drawCenterCroppedBitmap(canvas: Canvas, bitmap: Bitmap, dst: RectF, paint: Paint) {
+        val dstRatio = dst.width() / dst.height()
+        val srcRatio = bitmap.width.toFloat() / bitmap.height.toFloat()
+        val src = if (srcRatio > dstRatio) {
+            val targetW = (bitmap.height * dstRatio).toInt()
+            val left = (bitmap.width - targetW) / 2
+            Rect(left, 0, left + targetW, bitmap.height)
+        } else {
+            val targetH = (bitmap.width / dstRatio).toInt()
+            val top = (bitmap.height - targetH) / 2
+            Rect(0, top, bitmap.width, top + targetH)
+        }
+        canvas.drawBitmap(bitmap, src, dst, paint)
+    }
+
+    private fun drawFittingText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        maxWidth: Float,
+        paint: Paint,
+        defaultSize: Float = 10f,
+        minSize: Float = 7.5f
+    ) {
+        if (text.isBlank()) return
+        var size = defaultSize
+        paint.textSize = size
+        while (paint.measureText(text) > maxWidth && size > minSize) {
+            size -= 0.4f
+            paint.textSize = size
+        }
+        var out = text
+        while (out.length > 3 && paint.measureText(out) > maxWidth) {
+            out = out.dropLast(1)
+        }
+        canvas.drawText(out, x, y, paint)
+        paint.textSize = defaultSize
+    }
+
     private fun drawPageOne(
         canvas: Canvas,
         student: Student,
         academicYear: Int,
         logoBitmap: Bitmap?,
-        classroomBitmap: Bitmap?
+        classroomBitmap: Bitmap?,
+        studentPhotoBitmap: Bitmap?
     ) {
         val bgCream = Color.parseColor("#FFF8E1")
         val panelCream = Color.parseColor("#FFFDF5")
@@ -213,7 +281,7 @@ class ResultPdfGenerator(private val context: Context) {
         val col1X = tblLeft + tblW * 0.30f
         val col2X = tblLeft + tblW * 0.50f
 
-        var y = pTop + 26f
+        val y = pTop + 26f
         fillPaint.color = gold
         canvas.drawRect(tblLeft, y, tblRight, y + 26f, fillPaint)
         textPaint.color = maroon
@@ -321,31 +389,31 @@ class ResultPdfGenerator(private val context: Context) {
 
         // School Title
         textPaint.color = maroon
-        textPaint.textSize = 19.5f
+        textPaint.textSize = 19f
         textPaint.isFakeBoldText = true
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("VIVEKANANDA VIDYAMANDIR", rCx, pTop + 34f, textPaint)
+        canvas.drawText("VIVEKANANDA VIDYAMANDIR", rCx, pTop + 31f, textPaint)
 
         strokePaint.color = gold
         strokePaint.strokeWidth = 1.2f
-        canvas.drawLine(rLeft + 30f, pTop + 41f, rRight - 30f, pTop + 41f, strokePaint)
+        canvas.drawLine(rLeft + 30f, pTop + 38f, rRight - 30f, pTop + 38f, strokePaint)
 
         // U-DISE (Left), Official School Logo (Center), Regd. No. (Right)
-        val logoTop = pTop + 46f
-        val logoMaxW = 114f
-        val logoMaxH = 88f
-        val metaY = logoTop + 38f
+        val logoTop = pTop + 42f
+        val logoMaxW = 104f
+        val logoMaxH = 80f
+        val metaY = logoTop + 34f
 
         textPaint.color = ink
-        textPaint.textSize = 8.8f
+        textPaint.textSize = 8.6f
         textPaint.isFakeBoldText = true
         textPaint.textAlign = Paint.Align.CENTER
         canvas.drawText("U-DISE -", rLeft + 62f, metaY, textPaint)
-        canvas.drawText("19020311101", rLeft + 62f, metaY + 12f, textPaint)
+        canvas.drawText("19020311101", rLeft + 62f, metaY + 11.5f, textPaint)
 
         canvas.drawText("Regd. No. -", rRight - 64f, metaY, textPaint)
-        textPaint.textSize = 8.0f
-        canvas.drawText("IV-0702-00030/2026", rRight - 64f, metaY + 12f, textPaint)
+        textPaint.textSize = 7.8f
+        canvas.drawText("IV-0702-00030/2026", rRight - 64f, metaY + 11.5f, textPaint)
 
         if (logoBitmap != null) {
             val scale = minOf(logoMaxW / logoBitmap.width.toFloat(), logoMaxH / logoBitmap.height.toFloat())
@@ -361,33 +429,33 @@ class ResultPdfGenerator(private val context: Context) {
         } else {
             strokePaint.color = maroon
             strokePaint.strokeWidth = 2f
-            canvas.drawCircle(rCx, logoTop + logoMaxH / 2f, 36f, strokePaint)
+            canvas.drawCircle(rCx, logoTop + logoMaxH / 2f, 34f, strokePaint)
         }
 
         // Address & ESTD Pill
-        var fy = logoTop + logoMaxH + 13f
+        var fy = logoTop + logoMaxH + 11f
         textPaint.color = ink
-        textPaint.textSize = 9.5f
+        textPaint.textSize = 9.2f
         textPaint.isFakeBoldText = true
         textPaint.textAlign = Paint.Align.CENTER
         canvas.drawText("NETAJEE PARA, WARD NO-03", rCx, fy, textPaint)
-        fy += 12.5f
+        fy += 11.5f
         canvas.drawText("DHUPGURI : JALPAIGURI", rCx, fy, textPaint)
 
-        fy += 6f
-        val pillW = 96f
-        val pillH = 17f
+        fy += 5f
+        val pillW = 92f
+        val pillH = 15.5f
         fillPaint.color = navy
-        canvas.drawRoundRect(rCx - pillW / 2f, fy, rCx + pillW / 2f, fy + pillH, 8.5f, 8.5f, fillPaint)
+        canvas.drawRoundRect(rCx - pillW / 2f, fy, rCx + pillW / 2f, fy + pillH, 8f, 8f, fillPaint)
         textPaint.color = Color.WHITE
-        textPaint.textSize = 8.8f
+        textPaint.textSize = 8.4f
         textPaint.isFakeBoldText = true
-        canvas.drawText("ESTD.- 1994", rCx, fy + 11.8f, textPaint)
+        canvas.drawText("ESTD.- 1994", rCx, fy + 10.8f, textPaint)
 
         // Middle Classroom Illustration
-        val imgTop = fy + pillH + 6f
-        val imgMaxW = 248f
-        val imgMaxH = 148f
+        val imgTop = fy + pillH + 5f
+        val imgMaxW = 224f
+        val imgMaxH = 118f
         if (classroomBitmap != null) {
             val scale = minOf(imgMaxW / classroomBitmap.width.toFloat(), imgMaxH / classroomBitmap.height.toFloat())
             val dw = classroomBitmap.width * scale
@@ -402,26 +470,26 @@ class ResultPdfGenerator(private val context: Context) {
         }
 
         // REPORT CARD Ribbon Banner
-        fy = imgTop + imgMaxH + 6f
-        val ribW = 204f
-        val ribH = 28f
+        fy = imgTop + imgMaxH + 5f
+        val ribW = 196f
+        val ribH = 25f
         val ribLeft = rCx - ribW / 2f
         val ribRight = rCx + ribW / 2f
 
         val leftTail = Path().apply {
-            moveTo(ribLeft - 16f, fy + 4f)
+            moveTo(ribLeft - 14f, fy + 4f)
             lineTo(ribLeft + 6f, fy + 4f)
             lineTo(ribLeft + 6f, fy + ribH + 4f)
-            lineTo(ribLeft - 16f, fy + ribH + 4f)
-            lineTo(ribLeft - 8f, fy + ribH / 2f + 4f)
+            lineTo(ribLeft - 14f, fy + ribH + 4f)
+            lineTo(ribLeft - 7f, fy + ribH / 2f + 4f)
             close()
         }
         val rightTail = Path().apply {
-            moveTo(ribRight + 16f, fy + 4f)
+            moveTo(ribRight + 14f, fy + 4f)
             lineTo(ribRight - 6f, fy + 4f)
             lineTo(ribRight - 6f, fy + ribH + 4f)
-            lineTo(ribRight + 16f, fy + ribH + 4f)
-            lineTo(ribRight + 8f, fy + ribH / 2f + 4f)
+            lineTo(ribRight + 14f, fy + ribH + 4f)
+            lineTo(ribRight + 7f, fy + ribH / 2f + 4f)
             close()
         }
         fillPaint.color = gold
@@ -435,33 +503,59 @@ class ResultPdfGenerator(private val context: Context) {
         fillPaint.color = goldLight
         canvas.drawRect(ribLeft, fy, ribRight, fy + ribH, fillPaint)
         strokePaint.color = maroon
-        strokePaint.strokeWidth = 1.4f
+        strokePaint.strokeWidth = 1.3f
         canvas.drawRect(ribLeft, fy, ribRight, fy + ribH, strokePaint)
 
         textPaint.color = maroon
-        textPaint.textSize = 15.5f
+        textPaint.textSize = 14.5f
         textPaint.isFakeBoldText = true
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("REPORT CARD", rCx, fy + 19.5f, textPaint)
+        canvas.drawText("REPORT CARD", rCx, fy + 17.5f, textPaint)
 
         // SESSION - <Year>
-        fy += ribH + 15f
+        fy += ribH + 14f
         textPaint.color = maroon
-        textPaint.textSize = 12f
+        textPaint.textSize = 11.5f
         textPaint.isFakeBoldText = true
         canvas.drawText("SESSION - $academicYear", rCx, fy, textPaint)
 
-        // Student Details Box
-        val boxLeft = rLeft + 20f
-        val boxRight = rRight - 20f
-        val boxTop = fy + 8f
-        val boxBottom = pBottom - 16f
+        // ==================== STUDENT DETAILS BOX WITH PHOTO, FATHER & MOTHER ====================
+        val boxLeft = rLeft + 16f
+        val boxRight = rRight - 16f
+        val boxTop = fy + 7f
+        val boxBottom = pBottom - 14f
 
         fillPaint.color = Color.parseColor("#FFFDF2")
         canvas.drawRoundRect(boxLeft, boxTop, boxRight, boxBottom, 10f, 10f, fillPaint)
         strokePaint.color = maroon
         strokePaint.strokeWidth = 1.3f
         canvas.drawRoundRect(boxLeft, boxTop, boxRight, boxBottom, 10f, 10f, strokePaint)
+
+        // Student Passport Photo Frame (top-right inside Student Details Box)
+        val photoW = 68f
+        val photoH = 82f
+        val photoRight = boxRight - 11f
+        val photoLeft = photoRight - photoW
+        val photoTop = boxTop + 10f
+        val photoBottom = photoTop + photoH
+        val photoRect = RectF(photoLeft, photoTop, photoRight, photoBottom)
+
+        fillPaint.color = Color.WHITE
+        canvas.drawRect(photoRect, fillPaint)
+        if (studentPhotoBitmap != null) {
+            val innerRect = RectF(photoLeft + 1.5f, photoTop + 1.5f, photoRight - 1.5f, photoBottom - 1.5f)
+            drawCenterCroppedBitmap(canvas, studentPhotoBitmap, innerRect, bmpPaint)
+        } else {
+            textPaint.color = Color.parseColor("#94A3B8")
+            textPaint.textSize = 8f
+            textPaint.isFakeBoldText = true
+            textPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText("STUDENT", photoRect.centerX(), photoRect.centerY() - 3f, textPaint)
+            canvas.drawText("PHOTO", photoRect.centerX(), photoRect.centerY() + 8f, textPaint)
+        }
+        strokePaint.color = maroon
+        strokePaint.strokeWidth = 1.1f
+        canvas.drawRect(photoRect, strokePaint)
 
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#64748B")
@@ -471,44 +565,79 @@ class ResultPdfGenerator(private val context: Context) {
         }
         val bLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink
-            textSize = 10.5f
+            textSize = 9.5f
             isFakeBoldText = true
             textAlign = Paint.Align.LEFT
         }
         val bValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = navy
-            textSize = 11f
+            textSize = 10f
             isFakeBoldText = true
             textAlign = Paint.Align.LEFT
         }
 
-        val bx1 = boxLeft + 14f
-        val bxMid = boxLeft + (boxRight - boxLeft) * 0.56f
-        val bxEnd = boxRight - 14f
-        val stepY = (boxBottom - boxTop) / 3.4f
+        val bx1 = boxLeft + 12f
+        val textMaxRightBesidePhoto = photoLeft - 8f
+        val bxMid = boxLeft + (boxRight - boxLeft) * 0.54f
+        val bxEnd = boxRight - 12f
+        val rowStep = (boxBottom - boxTop - 16f) / 5f
 
-        val y1 = boxTop + stepY * 1.0f
+        // Row 1: Student Name (left of photo)
+        val y1 = boxTop + 10f + rowStep * 0.72f
         canvas.drawText("Name :", bx1, y1, bLabelPaint)
-        canvas.drawLine(bx1 + 42f, y1 + 2f, bxEnd, y1 + 2f, dotPaint)
-        canvas.drawText(student.fullName.uppercase().take(30), bx1 + 48f, y1 - 1f, bValPaint)
+        val nameLineStart = bx1 + 36f
+        canvas.drawLine(nameLineStart, y1 + 2f, textMaxRightBesidePhoto, y1 + 2f, dotPaint)
+        drawFittingText(
+            canvas, student.fullName.uppercase(),
+            nameLineStart + 3f, y1 - 1f, textMaxRightBesidePhoto - nameLineStart - 4f, bValPaint
+        )
 
-        val y2 = boxTop + stepY * 2.0f
-        canvas.drawText("Class :", bx1, y2, bLabelPaint)
-        canvas.drawLine(bx1 + 40f, y2 + 2f, bxMid - 10f, y2 + 2f, dotPaint)
-        canvas.drawText(student.className.take(15), bx1 + 46f, y2 - 1f, bValPaint)
+        // Row 2: Father's Name (left of photo)
+        val y2 = y1 + rowStep
+        canvas.drawText("Father's Name :", bx1, y2, bLabelPaint)
+        val fatherLineStart = bx1 + 74f
+        canvas.drawLine(fatherLineStart, y2 + 2f, textMaxRightBesidePhoto, y2 + 2f, dotPaint)
+        drawFittingText(
+            canvas, student.fatherName.uppercase(),
+            fatherLineStart + 3f, y2 - 1f, textMaxRightBesidePhoto - fatherLineStart - 4f, bValPaint
+        )
 
-        canvas.drawText("Roll No. :", bxMid, y2, bLabelPaint)
-        canvas.drawLine(bxMid + 50f, y2 + 2f, bxEnd, y2 + 2f, dotPaint)
-        canvas.drawText(student.rollNo.toString(), bxMid + 56f, y2 - 1f, bValPaint)
+        // Row 3: Mother's Name (left of photo)
+        val y3 = y2 + rowStep
+        canvas.drawText("Mother's Name :", bx1, y3, bLabelPaint)
+        val motherLineStart = bx1 + 77f
+        canvas.drawLine(motherLineStart, y3 + 2f, textMaxRightBesidePhoto, y3 + 2f, dotPaint)
+        drawFittingText(
+            canvas, student.motherName.uppercase(),
+            motherLineStart + 3f, y3 - 1f, textMaxRightBesidePhoto - motherLineStart - 4f, bValPaint
+        )
 
-        val y3 = boxTop + stepY * 3.0f
-        canvas.drawText("Section :", bx1, y3, bLabelPaint)
-        canvas.drawLine(bx1 + 50f, y3 + 2f, bxMid - 10f, y3 + 2f, dotPaint)
-        canvas.drawText(student.section.ifBlank { "-" }.take(10), bx1 + 56f, y3 - 1f, bValPaint)
+        // Row 4: Class & Roll No. (full width below photo)
+        val y4 = y3 + rowStep
+        canvas.drawText("Class :", bx1, y4, bLabelPaint)
+        val clsLineStart = bx1 + 35f
+        canvas.drawLine(clsLineStart, y4 + 2f, bxMid - 10f, y4 + 2f, dotPaint)
+        drawFittingText(
+            canvas, student.className,
+            clsLineStart + 4f, y4 - 1f, (bxMid - 12f) - clsLineStart, bValPaint
+        )
 
-        canvas.drawText("Year :", bxMid, y3, bLabelPaint)
-        canvas.drawLine(bxMid + 34f, y3 + 2f, bxEnd, y3 + 2f, dotPaint)
-        canvas.drawText(academicYear.toString(), bxMid + 40f, y3 - 1f, bValPaint)
+        canvas.drawText("Roll No. :", bxMid, y4, bLabelPaint)
+        val rollLineStart = bxMid + 46f
+        canvas.drawLine(rollLineStart, y4 + 2f, bxEnd, y4 + 2f, dotPaint)
+        canvas.drawText(student.rollNo.toString(), rollLineStart + 4f, y4 - 1f, bValPaint)
+
+        // Row 5: Section & Year (full width below photo)
+        val y5 = y4 + rowStep
+        canvas.drawText("Section :", bx1, y5, bLabelPaint)
+        val secLineStart = bx1 + 45f
+        canvas.drawLine(secLineStart, y5 + 2f, bxMid - 10f, y5 + 2f, dotPaint)
+        canvas.drawText(student.section.ifBlank { "-" }.take(10), secLineStart + 4f, y5 - 1f, bValPaint)
+
+        canvas.drawText("Year :", bxMid, y5, bLabelPaint)
+        val yrLineStart = bxMid + 32f
+        canvas.drawLine(yrLineStart, y5 + 2f, bxEnd, y5 + 2f, dotPaint)
+        canvas.drawText(academicYear.toString(), yrLineStart + 4f, y5 - 1f, bValPaint)
 
         canvas.restore()
     }
