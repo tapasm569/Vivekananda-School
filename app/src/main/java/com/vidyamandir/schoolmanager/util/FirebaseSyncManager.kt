@@ -100,6 +100,16 @@ object FirebaseSyncManager {
         return if (raw.isActive != effectiveActive) raw.copy(isActive = effectiveActive) else raw
     }
 
+    private fun parsePaymentSnapshot(child: DataSnapshot): FeePayment? {
+        val raw = child.getValue(FeePayment::class.java) ?: return null
+        val effectiveCancelled = when {
+            child.hasChild("isCancelled") -> child.child("isCancelled").getValue(Boolean::class.java) ?: raw.isCancelled
+            child.hasChild("cancelled") -> child.child("cancelled").getValue(Boolean::class.java) ?: raw.isCancelled
+            else -> raw.isCancelled
+        }
+        return if (raw.isCancelled != effectiveCancelled) raw.copy(isCancelled = effectiveCancelled) else raw
+    }
+
     fun init(context: Context) {
         if (initialized) return
         val appContext = context.applicationContext
@@ -354,7 +364,7 @@ object FirebaseSyncManager {
             }
         }
 
-        listenList("fee_payments", FeePayment::class.java) { dao, payments ->
+        listenList("fee_payments", FeePayment::class.java, customParser = ::parsePaymentSnapshot) { dao, payments ->
             syncMutex.withLock {
                 payments.forEach { dao.recordPayment(it) }
             }
@@ -569,7 +579,7 @@ object FirebaseSyncManager {
                             cachedSummaries = summaries
                             if (summaries.isNotEmpty()) dao.insertStudentExamSummaries(summaries)
 
-                            val payments = snapshot.child("fee_payments").children.mapNotNull { it.getValue(FeePayment::class.java) }
+                            val payments = snapshot.child("fee_payments").children.mapNotNull(::parsePaymentSnapshot)
                             payments.forEach { dao.recordPayment(it) }
 
                             val rules = snapshot.child("late_fee_rules").children.mapNotNull { it.getValue(LateFeeRule::class.java) }

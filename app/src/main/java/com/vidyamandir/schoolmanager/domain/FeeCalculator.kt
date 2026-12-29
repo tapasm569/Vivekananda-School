@@ -22,6 +22,11 @@ data class MonthDueStatus(
         get() = "%04d-%02d".format(academicYear, monthIndex)
 }
 
+data class FineLedger(
+    val creditByPeriod: Map<String, Double> = emptyMap(),
+    val legacySettledPeriods: Set<String> = emptySet()
+)
+
 object FeeCalculator {
 
     fun defaultPenaltyRules(): List<LateFeeRule> = listOf(
@@ -56,45 +61,82 @@ object FeeCalculator {
         "September", "October", "November", "December"
     )
 
+    private fun normalizeKey(rawKey: String, academicYear: Int): String? {
+        val trimmed = rawKey.trim()
+        if (trimmed.isBlank()) return null
+        if (trimmed.matches(Regex("\\d{4}-\\d{2}"))) {
+            val parts = trimmed.split("-")
+            val y = parts[0].toIntOrNull() ?: return null
+            val m = parts[1].toIntOrNull() ?: return null
+            return if (m in 1..12) "%04d-%02d".format(y, m) else null
+        }
+        val m = trimmed.toIntOrNull() ?: return null
+        return if (m in 1..12) "%04d-%02d".format(academicYear, m) else null
+    }
+
     fun parsePaidPeriodKeys(payments: List<FeePayment>): Set<String> {
         val result = mutableSetOf<String>()
-        payments.forEach { payment ->
+        payments.filter { !it.isCancelled }.forEach { payment ->
             payment.paidMonths.split(",")
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
                 .forEach { rawToken ->
                     val token = if (rawToken.contains(":")) rawToken.substringBefore(":").trim() else rawToken
-                    if (token.matches(Regex("\\d{4}-\\d{2}"))) {
-                        val parts = token.split("-")
-                        val year = parts[0].toIntOrNull()
-                        val month = parts[1].toIntOrNull()
-                        if (year != null && month != null && month in 1..12) {
-                            result.add("%04d-%02d".format(year, month))
-                        }
-                    } else {
-                        val month = token.toIntOrNull()
-                        if (month != null && month in 1..12) {
-                            result.add("%04d-%02d".format(payment.academicYear, month))
-                        }
-                    }
+                    normalizeKey(token, payment.academicYear)?.let { result.add(it) }
                 }
         }
         return result
     }
 
-    fun parseFineSettledPeriodKeys(payments: List<FeePayment>): Set<String> {
+    fun parseSettledPeriodKeys(payments: List<FeePayment>): Set<String> {
         val settled = mutableSetOf<String>()
-        payments.forEach { payment ->
-            if (payment.lateFeeAmount > 0.0 || payment.waivedFineAmount > 0.0) {
-                settled.addAll(parsePaidPeriodKeys(listOf(payment)))
+        payments.filter { !it.isCancelled }.forEach { payment ->
+            if (payment.settledMonths.isNotBlank()) {
+                payment.settledMonths.split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .forEach { token ->
+                        normalizeKey(token, payment.academicYear)?.let { settled.add(it) }
+                    }
             }
         }
         return settled
     }
 
+    fun parseFineLedger(payments: List<FeePayment>): FineLedger {
+        val credits = mutableMapOf<String, Double>()
+        val legacySettled = mutableSetOf<String>()
+
+        payments.filter { !it.isCancelled }.forEach { payment ->
+            if (payment.fineDetails.isNotBlank()) {
+                // Format: YYYY-MM:paid:waived,YYYY-MM:paid:waived
+                payment.fineDetails.split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .forEach { entry ->
+                        val parts = entry.split(":")
+                        val key = normalizeKey(parts.getOrNull(0).orEmpty(), payment.academicYear) ?: return@forEach
+                        val paid = parts.getOrNull(1)?.trim()?.toDoubleOrNull() ?: 0.0
+                        val waived = parts.getOrNull(2)?.trim()?.toDoubleOrNull() ?: 0.0
+                        val credit = maxOf(0.0, paid) + maxOf(0.0, waived)
+                        if (credit > 0.0) {
+                            credits[key] = (credits[key] ?: 0.0) + credit
+                        }
+                    }
+            } else if (payment.lateFeeAmount > 0.0 || payment.waivedFineAmount > 0.0) {
+                // Backward compatibility for pre-v2.8 receipts without fineDetails
+                legacySettled.addAll(parsePaidPeriodKeys(listOf(payment)))
+            }
+        }
+        return FineLedger(credits, legacySettled)
+    }
+
+    fun parseFineSettledPeriodKeys(payments: List<FeePayment>): Set<String> =
+        parseFineLedger(payments).legacySettledPeriods
+
     fun parsePaidMonthAmounts(payments: List<FeePayment>, studentMonthlyFee: Double): Map<String, Double> {
         val allocations = mutableMapOf<String, Double>()
-        payments.forEach { payment ->
+        payments.filter { !it.isCancelled }.forEach { payment ->
             val tokens = payment.paidMonths.split(",")
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
@@ -108,19 +150,9 @@ object FeeCalculator {
                     val parts = token.split(":")
                     val rawKey = parts[0].trim()
                     amt = parts.getOrNull(1)?.trim()?.toDoubleOrNull() ?: 0.0
-                    key = if (rawKey.matches(Regex("\\d{4}-\\d{2}"))) {
-                        rawKey
-                    } else {
-                        val m = rawKey.toIntOrNull() ?: 1
-                        "%04d-%02d".format(payment.academicYear, m)
-                    }
+                    key = normalizeKey(rawKey, payment.academicYear) ?: return@forEach
                 } else {
-                    key = if (token.matches(Regex("\\d{4}-\\d{2}"))) {
-                        token
-                    } else {
-                        val m = token.toIntOrNull() ?: 1
-                        "%04d-%02d".format(payment.academicYear, m)
-                    }
+                    key = normalizeKey(token, payment.academicYear) ?: return@forEach
                     amt = if (tokens.isNotEmpty()) payment.baseAmount / tokens.size else studentMonthlyFee
                 }
 
@@ -128,6 +160,51 @@ object FeeCalculator {
             }
         }
         return allocations
+    }
+
+    /**
+     * Before raising a student's monthlyFee, lock any months already paid in full under their old fee
+     * into settledMonths on their latest active receipt so future fee raises never create false dues.
+     */
+    fun lockPaidMonthsBeforeFeeRaise(student: Student, payments: List<FeePayment>): FeePayment? {
+        val active = payments.filter { !it.isCancelled }
+        if (active.isEmpty() || student.monthlyFee <= 0.0) return null
+
+        val paidAmounts = parsePaidMonthAmounts(active, student.monthlyFee)
+        val alreadySettled = parseSettledPeriodKeys(active)
+        val newlySettled = paidAmounts.entries
+            .filter { (key, paid) -> key !in alreadySettled && paid >= (student.monthlyFee - 0.01) }
+            .map { it.key }
+            .sorted()
+
+        if (newlySettled.isEmpty()) return null
+
+        val latest = active.maxByOrNull { it.paymentDate } ?: return null
+        val merged = (parseSettledPeriodKeys(listOf(latest)) + newlySettled).sorted().joinToString(",")
+        return latest.copy(settledMonths = merged)
+    }
+
+    fun calculateDueMonthsWithLedger(
+        student: Student,
+        payments: List<FeePayment>,
+        rules: List<LateFeeRule>,
+        currentCalendar: Calendar = Calendar.getInstance(),
+        startYear: Int = student.admissionYear
+    ): List<MonthDueStatus> {
+        val active = payments.filter { !it.isCancelled }
+        val paidAmounts = parsePaidMonthAmounts(active, student.monthlyFee)
+        val settledKeys = parseSettledPeriodKeys(active)
+        val fineLedger = parseFineLedger(active)
+        return calculateDueMonthsWithAmounts(
+            student = student,
+            paidAmounts = paidAmounts,
+            rules = rules,
+            currentCalendar = currentCalendar,
+            startYear = startYear,
+            fineSettledPeriodKeys = fineLedger.legacySettledPeriods,
+            settledPeriodKeys = settledKeys,
+            fineCreditByPeriod = fineLedger.creditByPeriod
+        )
     }
 
     fun calculateDueMonths(
@@ -138,7 +215,10 @@ object FeeCalculator {
         startYear: Int = student.admissionYear
     ): List<MonthDueStatus> {
         val map = paidPeriodKeys.associateWith { student.monthlyFee }
-        return calculateDueMonthsWithAmounts(student, map, rules, currentCalendar, startYear)
+        return calculateDueMonthsWithAmounts(
+            student, map, rules, currentCalendar, startYear,
+            settledPeriodKeys = paidPeriodKeys
+        )
     }
 
     fun calculateDueMonthsWithAmounts(
@@ -147,7 +227,9 @@ object FeeCalculator {
         rules: List<LateFeeRule>,
         currentCalendar: Calendar = Calendar.getInstance(),
         startYear: Int = student.admissionYear,
-        fineSettledPeriodKeys: Set<String> = emptySet()
+        fineSettledPeriodKeys: Set<String> = emptySet(),
+        settledPeriodKeys: Set<String> = emptySet(),
+        fineCreditByPeriod: Map<String, Double> = emptyMap()
     ): List<MonthDueStatus> {
 
         val currentYear = currentCalendar.get(Calendar.YEAR)
@@ -171,7 +253,7 @@ object FeeCalculator {
             for (month in firstMonth..12) {
                 val key = "%04d-%02d".format(year, month)
                 val totalPaid = paidAmounts[key] ?: 0.0
-                val isPaid = totalPaid >= (student.monthlyFee - 0.01)
+                val isPaid = (key in settledPeriodKeys) || (totalPaid >= (student.monthlyFee - 0.01))
                 val remainingBase = if (isPaid) 0.0 else maxOf(0.0, student.monthlyFee - totalPaid)
                 val isDue = (year < currentYear || (year == currentYear && month <= currentMonth)) && !isPaid
 
@@ -198,10 +280,13 @@ object FeeCalculator {
                         ).toInt() + 1
                     } else 0
 
-                    lateFee = rules
+                    val rawFine = rules
                         .filter { overdueDays >= it.dayFrom && overdueDays <= it.dayTo }
                         .maxByOrNull { it.dayFrom }
                         ?.fineAmount ?: 0.0
+
+                    val alreadyCreditedFine = fineCreditByPeriod[key] ?: 0.0
+                    lateFee = maxOf(0.0, rawFine - alreadyCreditedFine)
                 }
 
                 statuses.add(

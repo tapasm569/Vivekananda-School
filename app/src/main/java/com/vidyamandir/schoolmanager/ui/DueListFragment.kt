@@ -75,10 +75,8 @@ class DueListFragment : Fragment() {
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
                 val payments = paymentsByStudent[student.id].orEmpty()
-                val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
-                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
-                val unpaid = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
+                val unpaid = FeeCalculator.calculateDueMonthsWithLedger(
+                    student, payments, rules
                 ).filter { it.isDue && !it.isPaid }
 
                 if (unpaid.isNotEmpty()) {
@@ -103,7 +101,7 @@ class DueListFragment : Fragment() {
                         StudentReceiptActions.show(
                             requireContext(), requireActivity(),
                             viewLifecycleOwner.lifecycleScope, db, student
-                        )
+                        ) { loadDues() }
                     }
                 }
             }

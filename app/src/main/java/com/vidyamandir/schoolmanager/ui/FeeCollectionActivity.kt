@@ -1,7 +1,5 @@
 package com.vidyamandir.schoolmanager.ui
 
-import com.vidyamandir.schoolmanager.util.RoleGuard
-
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -18,12 +16,15 @@ import com.vidyamandir.schoolmanager.databinding.ActivityFeeCounterBinding
 import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.domain.MonthDueStatus
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.IdGenerator
 import com.vidyamandir.schoolmanager.util.PaymentReceiptPdf
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import com.vidyamandir.schoolmanager.util.ThermalReceiptPrinter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class FeeCollectionActivity : AppCompatActivity() {
 
@@ -111,6 +112,9 @@ class FeeCollectionActivity : AppCompatActivity() {
             isUpdatingInputs = true
             binding.etCustomFine.setText("0.00")
             userFineCharged = 0.0
+            val totalBillable = calculatedBaseSum
+            binding.etCashReceived.setText(String.format(Locale.US, "%.2f", totalBillable))
+            userCashReceived = totalBillable
             isUpdatingInputs = false
             recomputePayableAndAllocation()
         }
@@ -118,7 +122,7 @@ class FeeCollectionActivity : AppCompatActivity() {
         binding.btnFullPay.setOnClickListener {
             val totalBillable = calculatedBaseSum + userFineCharged
             isUpdatingInputs = true
-            binding.etCashReceived.setText(String.format(java.util.Locale.US, "%.2f", totalBillable))
+            binding.etCashReceived.setText(String.format(Locale.US, "%.2f", totalBillable))
             userCashReceived = totalBillable
             isUpdatingInputs = false
             recomputePayableAndAllocation()
@@ -128,10 +132,10 @@ class FeeCollectionActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 if (!isUpdatingInputs) {
-                    userFineCharged = s?.toString()?.toDoubleOrNull() ?: 0.0
+                    userFineCharged = (s?.toString()?.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
                     val totalBillable = calculatedBaseSum + userFineCharged
                     isUpdatingInputs = true
-                    binding.etCashReceived.setText(String.format(java.util.Locale.US, "%.2f", totalBillable))
+                    binding.etCashReceived.setText(String.format(Locale.US, "%.2f", totalBillable))
                     userCashReceived = totalBillable
                     isUpdatingInputs = false
                     recomputePayableAndAllocation()
@@ -144,7 +148,7 @@ class FeeCollectionActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 if (!isUpdatingInputs) {
-                    userCashReceived = s?.toString()?.toDoubleOrNull() ?: 0.0
+                    userCashReceived = (s?.toString()?.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
                     recomputePayableAndAllocation()
                 }
             }
@@ -160,6 +164,11 @@ class FeeCollectionActivity : AppCompatActivity() {
         }
 
         loadInitialData()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        selectedStudent?.let { loadStudentFeeMonths(it) }
     }
 
     private fun loadInitialData() {
@@ -259,17 +268,11 @@ class FeeCollectionActivity : AppCompatActivity() {
     private fun loadStudentFeeMonths(student: Student) {
         lifecycleScope.launch {
             try {
-                val data = withContext(Dispatchers.IO) {
+                val statusList = withContext(Dispatchers.IO) {
                     val payments = db.schoolDao().getAllStudentPayments(student.id).first()
                     val rules = FeeCalculator.effectiveRules(db.schoolDao().getAllLateFeeRules())
-                    val paidMap = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
-                    val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
-                    Triple(paidMap, rules, fineSettled)
+                    FeeCalculator.calculateDueMonthsWithLedger(student, payments, rules)
                 }
-
-                val statusList = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, data.first, data.second, fineSettledPeriodKeys = data.third
-                )
 
                 if (selectedStudent?.id == student.id) {
                     adapter.submitList(statusList)
@@ -288,9 +291,9 @@ class FeeCollectionActivity : AppCompatActivity() {
         userCashReceived = total
 
         isUpdatingInputs = true
-        binding.tvTotalBaseFee.text = "₹${String.format(java.util.Locale.US, "%.2f", calculatedBaseSum)}"
-        binding.etCustomFine.setText(String.format(java.util.Locale.US, "%.2f", userFineCharged))
-        binding.etCashReceived.setText(String.format(java.util.Locale.US, "%.2f", userCashReceived))
+        binding.tvTotalBaseFee.text = "₹${String.format(Locale.US, "%.2f", calculatedBaseSum)}"
+        binding.etCustomFine.setText(String.format(Locale.US, "%.2f", userFineCharged))
+        binding.etCashReceived.setText(String.format(Locale.US, "%.2f", userCashReceived))
         isUpdatingInputs = false
 
         recomputePayableAndAllocation()
@@ -300,8 +303,8 @@ class FeeCollectionActivity : AppCompatActivity() {
         val waivedFine = maxOf(0.0, calculatedLateFine - userFineCharged)
         val totalBillable = calculatedBaseSum + userFineCharged
 
-        binding.tvTotalPayable.text = "₹${String.format(java.util.Locale.US, "%.2f", totalBillable)}"
-        binding.tvWaivedNote.text = "Fine: ₹${String.format(java.util.Locale.US, "%.2f", userFineCharged)}"
+        binding.tvTotalPayable.text = "₹${String.format(Locale.US, "%.2f", totalBillable)}"
+        binding.tvWaivedNote.text = "Fine: ₹${String.format(Locale.US, "%.2f", userFineCharged)}"
 
         if (currentlySelectedMonths.isEmpty()) {
             binding.tvAllocationPreview.text = "Select due months to begin"
@@ -311,15 +314,21 @@ class FeeCollectionActivity : AppCompatActivity() {
         }
 
         val actualFinePaid = minOf(userFineCharged, userCashReceived)
+        val remainingFineUnpaid = maxOf(0.0, userFineCharged - actualFinePaid)
         val cashForBase = maxOf(0.0, userCashReceived - actualFinePaid)
 
         var remainingCash = cashForBase
         val lines = mutableListOf<String>()
 
         if (userFineCharged > 0.0) {
-            lines.add("Fine: ₹${String.format(java.util.Locale.US, "%.2f", actualFinePaid)}")
-        } else if (waivedFine > 0.0) {
-            lines.add("Fine: Waived ₹${String.format(java.util.Locale.US, "%.2f", waivedFine)}")
+            if (remainingFineUnpaid > 0.01) {
+                lines.add("Fine: ₹${String.format(Locale.US, "%.2f", actualFinePaid)} Paid (₹${String.format(Locale.US, "%.2f", remainingFineUnpaid)} Fine Due)")
+            } else {
+                lines.add("Fine: ₹${String.format(Locale.US, "%.2f", actualFinePaid)}")
+            }
+        }
+        if (waivedFine > 0.0) {
+            lines.add("Waived: ₹${String.format(Locale.US, "%.2f", waivedFine)}")
         }
 
         currentlySelectedMonths.forEach { m ->
@@ -328,11 +337,11 @@ class FeeCollectionActivity : AppCompatActivity() {
             val remAfter = needed - allocated
 
             if (remAfter <= 0.01) {
-                lines.add("${m.monthName}: ₹${String.format(java.util.Locale.US, "%.0f", allocated)} (Fully Paid)")
+                lines.add("${m.monthName}: ₹${String.format(Locale.US, "%.0f", allocated)} (Fully Paid)")
             } else if (allocated > 0.0) {
-                lines.add("${m.monthName}: ₹${String.format(java.util.Locale.US, "%.0f", allocated)} (Partial, ₹${String.format(java.util.Locale.US, "%.0f", remAfter)} Due)")
+                lines.add("${m.monthName}: ₹${String.format(Locale.US, "%.0f", allocated)} (Partial, ₹${String.format(Locale.US, "%.0f", remAfter)} Due)")
             } else {
-                lines.add("${m.monthName}: ₹0 (Unpaid, ₹${String.format(java.util.Locale.US, "%.0f", needed)} Due)")
+                lines.add("${m.monthName}: ₹0 (Unpaid, ₹${String.format(Locale.US, "%.0f", needed)} Due)")
             }
             remainingCash = maxOf(0.0, remainingCash - allocated)
         }
@@ -342,7 +351,7 @@ class FeeCollectionActivity : AppCompatActivity() {
         val canSubmit = userCashReceived > 0.0 && currentlySelectedMonths.isNotEmpty()
         binding.btnSubmitPayment.isEnabled = canSubmit
         binding.btnSubmitPayment.text = if (canSubmit) {
-            "Confirm Payment (₹${String.format(java.util.Locale.US, "%.2f", userCashReceived)}) & Record"
+            "Confirm Payment (₹${String.format(Locale.US, "%.2f", userCashReceived)}) & Record"
         } else {
             "Confirm Payment & Record"
         }
@@ -370,17 +379,41 @@ class FeeCollectionActivity : AppCompatActivity() {
         val cashForBase = maxOf(0.0, userCashReceived - actualFinePaid)
         val waivedFine = maxOf(0.0, calculatedLateFine - userFineCharged)
 
+        // 1. Exact per-month base fee & settled-month allocation (protects against future fee raises)
         var remainingCash = cashForBase
         val allocatedTokens = mutableListOf<String>()
+        val settledTokens = mutableListOf<String>()
 
         currentlySelectedMonths.forEach { m ->
             val needed = m.baseFee
             val allocated = minOf(remainingCash, needed)
             if (allocated > 0.0) {
-                allocatedTokens.add("${m.periodKey}:${String.format(java.util.Locale.US, "%.2f", allocated)}")
+                allocatedTokens.add("${m.periodKey}:${String.format(Locale.US, "%.2f", allocated)}")
+            }
+            if (needed - allocated <= 0.01) {
+                settledTokens.add(m.periodKey)
             }
             remainingCash = maxOf(0.0, remainingCash - allocated)
         }
+
+        // 2. Exact per-month fine allocation (handles partial fine payments & multi-month fines accurately)
+        var remFinePaid = actualFinePaid
+        var remFineWaived = waivedFine
+        val fineDetailTokens = mutableListOf<String>()
+
+        currentlySelectedMonths.forEach { m ->
+            if (m.lateFee <= 0.0) return@forEach
+            val fp = minOf(remFinePaid, m.lateFee)
+            remFinePaid = maxOf(0.0, remFinePaid - fp)
+            val fw = minOf(remFineWaived, maxOf(0.0, m.lateFee - fp))
+            remFineWaived = maxOf(0.0, remFineWaived - fw)
+            if (fp > 0.0 || fw > 0.0) {
+                fineDetailTokens.add(
+                    "${m.periodKey}:${String.format(Locale.US, "%.2f", fp)}:${String.format(Locale.US, "%.2f", fw)}"
+                )
+            }
+        }
+
         if (allocatedTokens.isEmpty() && actualFinePaid > 0.0) {
             currentlySelectedMonths.forEach { m ->
                 allocatedTokens.add("${m.periodKey}:0.00")
@@ -388,13 +421,18 @@ class FeeCollectionActivity : AppCompatActivity() {
         }
 
         val paidMonthsString = allocatedTokens.joinToString(",")
-        val receipt = "REC-${System.currentTimeMillis()}"
+        val settledMonthsString = settledTokens.joinToString(",")
+        val fineDetailsString = fineDetailTokens.joinToString(",")
+        val collectorName = if (RoleGuard.isAdmin(this)) "Admin" else RoleGuard.getTeacherName(this)
+        val paymentId = IdGenerator.nextId(this)
+        val receipt = IdGenerator.nextReceiptNo(this)
 
         binding.btnSubmitPayment.isEnabled = false
 
         lifecycleScope.launch {
             try {
                 val payment = FeePayment(
+                    id = paymentId,
                     studentId = student.id,
                     studentName = student.fullName,
                     receiptNo = receipt,
@@ -404,7 +442,13 @@ class FeeCollectionActivity : AppCompatActivity() {
                     lateFeeAmount = actualFinePaid,
                     totalAmount = userCashReceived,
                     paymentDate = System.currentTimeMillis(),
-                    waivedFineAmount = waivedFine
+                    waivedFineAmount = waivedFine,
+                    settledMonths = settledMonthsString,
+                    fineDetails = fineDetailsString,
+                    collectedBy = collectorName,
+                    isCancelled = false,
+                    cancelReason = "",
+                    cancelledAt = 0L
                 )
 
                 val (savedPayment, pdfFile) = withContext(Dispatchers.IO) {
@@ -448,7 +492,7 @@ class FeeCollectionActivity : AppCompatActivity() {
     ) {
         AlertDialog.Builder(this)
             .setTitle("Receipt saved successfully")
-            .setMessage("Receipt $receipt recorded. Total: ₹${String.format(java.util.Locale.US, "%.2f", payment.totalAmount)}.")
+            .setMessage("Receipt $receipt recorded by ${payment.collectedBy}. Total: ₹${String.format(Locale.US, "%.2f", payment.totalAmount)}.")
             .setItems(
                 arrayOf("View PDF", "Print PDF", "Thermal Printer", "Share PDF")
             ) { _, choice ->

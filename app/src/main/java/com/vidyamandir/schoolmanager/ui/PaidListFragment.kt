@@ -72,10 +72,8 @@ class PaidListFragment : Fragment() {
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
                 val studentPayments = paymentsByStudent[student.id].orEmpty()
-                val paidAmounts = FeeCalculator.parsePaidMonthAmounts(studentPayments, student.monthlyFee)
-                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(studentPayments)
-                val hasUnpaid = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
+                val hasUnpaid = FeeCalculator.calculateDueMonthsWithLedger(
+                    student, studentPayments, rules
                 ).any { it.isDue && !it.isPaid }
 
                 if (!hasUnpaid) {
@@ -83,13 +81,13 @@ class PaidListFragment : Fragment() {
                 }
             }
 
-            val grandTotalPaid = allPayments.sumOf { it.totalAmount }
+            val grandTotalPaid = allPayments.filter { !it.isCancelled }.sumOf { it.totalAmount }
 
             withContext(Dispatchers.Main) {
                 if (_binding != null) {
                     binding.tvTotalPaidHeader.text = "₹${String.format("%.2f", grandTotalPaid)}"
                     binding.tvPaidStudentCount.text = "${paidList.size} Cleared"
-                    binding.rvPaidList.adapter = PaidAdapter(paidList, canProfile, canWhatsApp) { student -> openStudentReceipts(student) }
+                    binding.rvPaidList.adapter = PaidAdapter(paidList, canProfile, canWhatsApp) { student -> StudentReceiptActions.show(requireContext(), requireActivity(), viewLifecycleOwner.lifecycleScope, db, student) { loadPaidStudents() } }
                 }
             }
         }

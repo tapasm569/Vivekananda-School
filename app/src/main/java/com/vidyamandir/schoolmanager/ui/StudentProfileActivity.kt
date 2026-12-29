@@ -14,6 +14,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.card.MaterialCardView
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Student
+import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.ImageHelper
 import com.vidyamandir.schoolmanager.util.RoleGuard
@@ -370,7 +371,16 @@ class StudentProfileActivity : AppCompatActivity() {
                     return@launch
                 }
                 withContext(Dispatchers.IO) {
-                    db.schoolDao().updateStudent(updated)
+                    val dao = db.schoolDao()
+                    if (updated.monthlyFee > old.monthlyFee + 0.01) {
+                        val existingPayments = dao.getAllStudentPayments(old.id).first()
+                        val locked = FeeCalculator.lockPaidMonthsBeforeFeeRaise(old, existingPayments)
+                        if (locked != null) {
+                            dao.recordPayment(locked)
+                            FirebaseSyncManager.syncPayment(locked)
+                        }
+                    }
+                    dao.updateStudent(updated)
                     FirebaseSyncManager.syncStudent(updated)
                 }
                 student = updated

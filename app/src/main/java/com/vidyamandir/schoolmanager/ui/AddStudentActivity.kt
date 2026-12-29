@@ -13,6 +13,7 @@ import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.databinding.ActivityAddStudentBinding
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.IdGenerator
 import com.vidyamandir.schoolmanager.util.ImageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -189,6 +190,7 @@ class AddStudentActivity : AppCompatActivity() {
             val admissionNo = "VV-$stamp-$suffix"
 
             val student = Student(
+                id = IdGenerator.nextId(this@AddStudentActivity),
                 admissionNo = admissionNo,
                 fullName = name,
                 className = matchedUnit.className,

@@ -36,6 +36,7 @@ object PaymentReceiptPdf {
         val canvas = page.canvas
         val navy = android.graphics.Color.rgb(15, 61, 110)
         val green = android.graphics.Color.rgb(22, 163, 74)
+        val red = android.graphics.Color.rgb(220, 38, 38)
         val ink = android.graphics.Color.rgb(30, 41, 59)
         val muted = android.graphics.Color.rgb(100, 116, 139)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -77,41 +78,43 @@ object PaymentReceiptPdf {
             return y
         }
 
-        paint.color = navy
+        paint.color = if (payment.isCancelled) red else navy
         canvas.drawRect(0f, 0f, 595f, 150f, paint)
         text("VIVEKANANDA VIDYAMANDIR", 42f, 55f, 23f, android.graphics.Color.WHITE, true)
         text("Dhupguri, Jalpaiguri", 42f, 82f, 13f, android.graphics.Color.WHITE)
-        text("OFFICIAL FEE PAYMENT RECEIPT", 42f, 119f, 14f, android.graphics.Color.WHITE, true)
+        val bannerTitle = if (payment.isCancelled) "CANCELLED / VOIDED RECEIPT" else "OFFICIAL FEE PAYMENT RECEIPT"
+        text(bannerTitle, 42f, 119f, 14f, android.graphics.Color.WHITE, true)
 
-        text("Receipt No.", 42f, 190f, 10f, muted, true)
-        text(payment.receiptNo, 42f, 213f, 17f, navy, true)
-        text("Payment Date", 350f, 190f, 10f, muted, true)
+        text("Receipt No.", 42f, 186f, 10f, muted, true)
+        text(payment.receiptNo, 42f, 208f, 16f, if (payment.isCancelled) red else navy, true)
+        text("Payment Date", 350f, 186f, 10f, muted, true)
         val date = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(payment.paymentDate))
-        text(date, 350f, 213f, 12f, ink, true)
-        line(235f)
+        text(date, 350f, 208f, 12f, ink, true)
+        text("Collected By: ${payment.collectedBy.ifBlank { "Admin" }}", 42f, 227f, 10f, muted, true)
+        line(240f)
 
         text("STUDENT DETAILS", 42f, 270f, 12f, navy, true)
-        text("Student Name", 42f, 305f, 10f, muted)
-        text(student.fullName, 42f, 326f, 13f, ink, true)
-        text("Admission No.", 350f, 305f, 10f, muted)
-        text(student.admissionNo, 350f, 326f, 13f, ink, true)
-        text("Class", 42f, 365f, 10f, muted)
-        text(student.displayClass, 42f, 386f, 12f, ink, true)
-        text("Roll No.", 350f, 365f, 10f, muted)
-        text(student.rollNo.toString(), 350f, 386f, 12f, ink, true)
-        line(415f)
+        text("Student Name", 42f, 302f, 10f, muted)
+        text(student.fullName, 42f, 323f, 13f, ink, true)
+        text("Admission No.", 350f, 302f, 10f, muted)
+        text(student.admissionNo, 350f, 323f, 13f, ink, true)
+        text("Class", 42f, 360f, 10f, muted)
+        text(student.displayClass, 42f, 381f, 12f, ink, true)
+        text("Roll No.", 350f, 360f, 10f, muted)
+        text(student.rollNo.toString(), 350f, 381f, 12f, ink, true)
+        line(408f)
 
-        text("PAYMENT DETAILS", 42f, 450f, 12f, navy, true)
-        text("Academic Year", 42f, 480f, 10f, muted)
-        text(payment.academicYear.toString(), 200f, 480f, 10f, ink, true)
-        text("Fee Allocation", 42f, 510f, 10f, muted)
+        text("PAYMENT DETAILS", 42f, 442f, 12f, navy, true)
+        text("Academic Year", 42f, 472f, 10f, muted)
+        text(payment.academicYear.toString(), 200f, 472f, 10f, ink, true)
+        text("Fee Allocation", 42f, 500f, 10f, muted)
 
         val monthsFormatted = formatPaidMonthTokens(payment.paidMonths, payment.academicYear, useRs = true)
         val afterMonthsY = wrappedText(
             monthsFormatted.ifBlank { "-" },
-            200f, 510f, 350f, 15f, 10f, ink, true
+            200f, 500f, 350f, 15f, 10f, ink, true
         )
-        val dividerY = maxOf(535f, afterMonthsY + 8f)
+        val dividerY = maxOf(524f, afterMonthsY + 8f)
         line(dividerY)
 
         var y = dividerY + 26f
@@ -124,21 +127,27 @@ object PaymentReceiptPdf {
 
         if (payment.waivedFineAmount > 0.0) {
             y += 28f
-            text("Late Fine Concession (Waived)", 42f, y, 11f, android.graphics.Color.rgb(220, 38, 38))
-            text("- Rs. ${"%.2f".format(Locale.US, payment.waivedFineAmount)}", 440f, y, 11f, android.graphics.Color.rgb(220, 38, 38), true)
+            text("Late Fine Concession (Waived)", 42f, y, 11f, red)
+            text("- Rs. ${"%.2f".format(Locale.US, payment.waivedFineAmount)}", 440f, y, 11f, red, true)
         }
         y += 20f
         line(y)
 
-        paint.color = 0xFFEFF6FF.toInt()
+        paint.color = if (payment.isCancelled) 0xFFFEE2E2.toInt() else 0xFFEFF6FF.toInt()
         val cardTop = y + 14f
         canvas.drawRoundRect(35f, cardTop, 560f, cardTop + 68f, 12f, 12f, paint)
-        text("TOTAL AMOUNT PAID", 55f, cardTop + 30f, 12f, navy, true)
-        text("Rs. ${"%.2f".format(Locale.US, payment.totalAmount)}", 365f, cardTop + 42f, 20f, green, true)
+        text(if (payment.isCancelled) "VOIDED RECEIPT AMOUNT" else "TOTAL AMOUNT PAID", 55f, cardTop + 30f, 12f, if (payment.isCancelled) red else navy, true)
+        text("Rs. ${"%.2f".format(Locale.US, payment.totalAmount)}", 365f, cardTop + 42f, 20f, if (payment.isCancelled) red else green, true)
 
-        text("Payment Status: PAID", 42f, cardTop + 88f, 12f, green, true)
-        text("This is an official computer-generated receipt. Please keep it safely.", 42f, cardTop + 110f, 9f, muted)
-        text("Thank you for your payment.", 42f, cardTop + 128f, 10f, navy, true)
+        if (payment.isCancelled) {
+            text("Payment Status: CANCELLED", 42f, cardTop + 88f, 12f, red, true)
+            val reasonText = payment.cancelReason.ifBlank { "Cancelled by Admin" }
+            wrappedText("Reason: $reasonText", 42f, cardTop + 108f, 500f, 14f, 10f, red, false)
+        } else {
+            text("Payment Status: PAID", 42f, cardTop + 88f, 12f, green, true)
+            text("This is an official computer-generated receipt. Please keep it safely.", 42f, cardTop + 110f, 9f, muted)
+            text("Thank you for your payment.", 42f, cardTop + 128f, 10f, navy, true)
+        }
 
         document.finishPage(page)
         FileOutputStream(file).use { document.writeTo(it) }
@@ -152,9 +161,15 @@ object PaymentReceiptPdf {
         val waiverLine = if (payment.waivedFineAmount > 0.0) {
             "Fine Concession: -Rs.${"%.2f".format(Locale.US, payment.waivedFineAmount)}\n"
         } else ""
+        val statusLine = if (payment.isCancelled) {
+            "STATUS: CANCELLED (${payment.cancelReason.ifBlank { "Voided" }})"
+        } else {
+            "Payment Status: PAID"
+        }
 
         return """Receipt No: ${payment.receiptNo}
 Date: $date
+Collected By: ${payment.collectedBy.ifBlank { "Admin" }}
 Student: ${student.fullName}
 Admission No: ${student.admissionNo}
 Class: ${student.displayClass} | Roll: ${student.rollNo}
@@ -165,7 +180,7 @@ Base Fee Paid: Rs.${"%.2f".format(Locale.US, payment.baseAmount)}
 Late Fine Paid: Rs.${"%.2f".format(Locale.US, payment.lateFeeAmount)}
 $waiverLine--------------------------------
 TOTAL PAID: Rs.${"%.2f".format(Locale.US, payment.totalAmount)}
-Payment Status: PAID""".trimIndent()
+$statusLine""".trimIndent()
     }
 
     private fun formatPaidMonthTokens(raw: String, academicYear: Int, useRs: Boolean = false): String {

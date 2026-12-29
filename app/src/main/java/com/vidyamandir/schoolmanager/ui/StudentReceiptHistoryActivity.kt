@@ -1,18 +1,17 @@
 package com.vidyamandir.schoolmanager.ui
 
-import com.vidyamandir.schoolmanager.util.RoleGuard
-
-import android.os.Bundle
 import android.graphics.Color
+import android.os.Bundle
 import android.view.Gravity
 import android.widget.*
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.card.MaterialCardView
 import com.vidyamandir.schoolmanager.data.*
 import com.vidyamandir.schoolmanager.util.PaymentReceiptPdf
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import com.vidyamandir.schoolmanager.util.ThermalReceiptPrinter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -68,7 +67,14 @@ class StudentReceiptHistoryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!RoleGuard.requireAnyPermission(this, RoleGuard.PERM_COLLECT_FEE, RoleGuard.PERM_DUES_PAID, RoleGuard.PERM_TRACK_PAYMENT, RoleGuard.PERM_STUDENTS)) return
+        if (!RoleGuard.requireAnyPermission(
+                this,
+                RoleGuard.PERM_COLLECT_FEE,
+                RoleGuard.PERM_DUES_PAID,
+                RoleGuard.PERM_TRACK_PAYMENT,
+                RoleGuard.PERM_STUDENTS
+            )
+        ) return
 
         db = AppDatabase.getDatabase(this, lifecycleScope)
 
@@ -121,15 +127,21 @@ class StudentReceiptHistoryActivity : AppCompatActivity() {
             val payments = data.second
 
             if (s == null) {
-                Toast.makeText(this@StudentReceiptHistoryActivity,
-                    "Student not found", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this@StudentReceiptHistoryActivity,
+                    "Student not found", Toast.LENGTH_LONG
+                ).show()
                 finish()
                 return@launch
             }
 
+            val activePayments = payments.filter { !it.isCancelled }
+            val cancelledCount = payments.size - activePayments.size
+            val cancelTag = if (cancelledCount > 0) "  (Cancelled: $cancelledCount)" else ""
+
             summary.text = "${s.fullName}\n${s.displayClass} • Roll ${s.rollNo}\n" +
-                "Total Transactions: ${payments.size}    " +
-                "Total Paid: ₹${String.format(Locale.US, "%.2f", payments.sumOf { it.totalAmount })}"
+                "Active Receipts: ${activePayments.size}$cancelTag\n" +
+                "Total Paid: ₹${String.format(Locale.US, "%.2f", activePayments.sumOf { it.totalAmount })}"
 
             list.removeAllViews()
 
@@ -150,7 +162,7 @@ class StudentReceiptHistoryActivity : AppCompatActivity() {
                 val card = MaterialCardView(this@StudentReceiptHistoryActivity).apply {
                     radius = dp(14).toFloat()
                     cardElevation = dp(2).toFloat()
-                    setCardBackgroundColor(Color.WHITE)
+                    setCardBackgroundColor(if (payment.isCancelled) Color.rgb(254, 242, 242) else Color.WHITE)
                     setContentPadding(dp(16), dp(12), dp(16), dp(12))
                     isClickable = true
                     isFocusable = true
@@ -166,46 +178,53 @@ class StudentReceiptHistoryActivity : AppCompatActivity() {
                 }
 
                 val receipt = TextView(this@StudentReceiptHistoryActivity).apply {
-                    text = payment.receiptNo
-                    textSize = 15f
+                    text = if (payment.isCancelled) "${payment.receiptNo}  [CANCELLED]" else payment.receiptNo
+                    textSize = 14.5f
                     setTypeface(null, android.graphics.Typeface.BOLD)
-                    setTextColor(Color.rgb(22, 58, 105))
+                    setTextColor(if (payment.isCancelled) Color.rgb(220, 38, 38) else Color.rgb(22, 58, 105))
                 }
                 top.addView(receipt, LinearLayout.LayoutParams(0, -2, 1f))
 
                 val amount = TextView(this@StudentReceiptHistoryActivity).apply {
                     text = "₹${String.format(Locale.US, "%.2f", payment.totalAmount)}"
-                    textSize = 16f
+                    textSize = 15.5f
                     setTypeface(null, android.graphics.Typeface.BOLD)
-                    setTextColor(Color.rgb(22, 163, 74))
+                    setTextColor(if (payment.isCancelled) Color.rgb(185, 28, 28) else Color.rgb(22, 163, 74))
                 }
                 top.addView(amount)
                 content.addView(top)
 
                 val date = TextView(this@StudentReceiptHistoryActivity).apply {
-                    text = formatter.format(Date(payment.paymentDate))
+                    text = "${formatter.format(Date(payment.paymentDate))}  •  Collected by: ${payment.collectedBy.ifBlank { "Admin" }}"
                     textSize = 12f
                     setTextColor(Color.DKGRAY)
-                    setPadding(0, dp(7), 0, dp(3))
+                    setPadding(0, dp(6), 0, dp(3))
                 }
                 content.addView(date)
 
                 val details = TextView(this@StudentReceiptHistoryActivity).apply {
                     val waiverText = if (payment.waivedFineAmount > 0.0) "   •   Waived Fine: ₹${payment.waivedFineAmount}" else ""
+                    val cancelLine = if (payment.isCancelled) {
+                        "\nCancelled Reason: ${payment.cancelReason.ifBlank { "Voided by Admin" }}"
+                    } else ""
                     text = "Academic Year: ${payment.academicYear}\n" +
                         "Paid Months: ${formatPaidMonths(payment.paidMonths, payment.academicYear)}\n" +
-                        "Base Fee: ₹${payment.baseAmount}   •   Late Fee: ₹${payment.lateFeeAmount}$waiverText"
+                        "Base Fee: ₹${payment.baseAmount}   •   Late Fee: ₹${payment.lateFeeAmount}$waiverText$cancelLine"
                     textSize = 12f
-                    setTextColor(Color.GRAY)
+                    setTextColor(if (payment.isCancelled) Color.rgb(185, 28, 28) else Color.GRAY)
                 }
                 content.addView(details)
 
                 val action = TextView(this@StudentReceiptHistoryActivity).apply {
-                    text = "VIEW / PRINT RECEIPT  →"
+                    text = if (RoleGuard.isAdmin(this@StudentReceiptHistoryActivity) && !payment.isCancelled) {
+                        "VIEW / PRINT / CANCEL RECEIPT  →"
+                    } else {
+                        "VIEW / PRINT RECEIPT  →"
+                    }
                     textSize = 12f
                     setTypeface(null, android.graphics.Typeface.BOLD)
                     setTextColor(Color.rgb(37, 99, 235))
-                    setPadding(0, dp(12), 0, 0)
+                    setPadding(0, dp(10), 0, 0)
                 }
                 content.addView(action)
 
@@ -227,27 +246,44 @@ class StudentReceiptHistoryActivity : AppCompatActivity() {
             }
 
             if (file == null) {
-                Toast.makeText(this@StudentReceiptHistoryActivity,
-                    "Could not prepare receipt PDF", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this@StudentReceiptHistoryActivity,
+                    "Could not prepare receipt PDF", Toast.LENGTH_LONG
+                ).show()
                 return@launch
             }
 
+            val canCancel = RoleGuard.isAdmin(this@StudentReceiptHistoryActivity) && !payment.isCancelled
+            val options = if (canCancel) {
+                arrayOf("View PDF", "Print PDF", "Thermal Printer", "Share PDF", "Cancel / Void Receipt")
+            } else {
+                arrayOf("View PDF", "Print PDF", "Thermal Printer", "Share PDF")
+            }
+
             AlertDialog.Builder(this@StudentReceiptHistoryActivity)
-                .setTitle(payment.receiptNo)
-                .setItems(arrayOf("View PDF", "Print PDF", "Thermal Printer", "Share PDF")) { _, choice ->
+                .setTitle(if (payment.isCancelled) "${payment.receiptNo} (CANCELLED)" else payment.receiptNo)
+                .setItems(options) { _, choice ->
                     runCatching {
                         when (choice) {
                             0 -> PaymentReceiptPdf.view(this@StudentReceiptHistoryActivity, file)
                             1 -> PaymentReceiptPdf.print(this@StudentReceiptHistoryActivity, file)
                             2 -> ThermalReceiptPrinter.choosePrinterAndPrint(
                                 this@StudentReceiptHistoryActivity,
-              PaymentReceiptPdf.thermalText(s, payment)
+                                PaymentReceiptPdf.thermalText(s, payment)
                             )
                             3 -> PaymentReceiptPdf.share(this@StudentReceiptHistoryActivity, file)
+                            4 -> StudentReceiptActions.promptCancelReceipt(
+                                this@StudentReceiptHistoryActivity,
+                                lifecycleScope,
+                                db,
+                                payment
+                            ) { loadHistory() }
                         }
                     }.onFailure {
-                        Toast.makeText(this@StudentReceiptHistoryActivity,
-                            "Receipt action failed: ${it.message}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            this@StudentReceiptHistoryActivity,
+                            "Receipt action failed: ${it.message}", Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
                 .setNegativeButton("Close", null)

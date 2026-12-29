@@ -261,7 +261,21 @@ data class FeePayment(
     val lateFeeAmount: Double = 0.0,
     val totalAmount: Double = 0.0,
     val paymentDate: Long = 0L,
-    val waivedFineAmount: Double = 0.0
+    val waivedFineAmount: Double = 0.0,
+    @ColumnInfo(defaultValue = "''")
+    val settledMonths: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val fineDetails: String = "",
+    @ColumnInfo(defaultValue = "'Admin'")
+    val collectedBy: String = "Admin",
+    @ColumnInfo(defaultValue = "0")
+    @get:PropertyName("isCancelled")
+    @field:PropertyName("isCancelled")
+    val isCancelled: Boolean = false,
+    @ColumnInfo(defaultValue = "''")
+    val cancelReason: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val cancelledAt: Long = 0L
 )
 
 @IgnoreExtraProperties

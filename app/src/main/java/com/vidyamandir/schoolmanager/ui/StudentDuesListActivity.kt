@@ -67,10 +67,8 @@ class StudentDuesListActivity : AppCompatActivity() {
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
                 val payments = paymentsByStudent[student.id].orEmpty()
-                val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
-                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
-                val statuses = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
+                val statuses = FeeCalculator.calculateDueMonthsWithLedger(
+                    student, payments, rules
                 ).filter { it.isDue }
                 val unpaid = statuses.filter { !it.isPaid }
 
@@ -92,7 +90,7 @@ class StudentDuesListActivity : AppCompatActivity() {
                         this@StudentDuesListActivity,
                         this@StudentDuesListActivity,
                         lifecycleScope, db, student
-                    )
+                    ) { loadDuesData(mode) }
                 }
             }
         }

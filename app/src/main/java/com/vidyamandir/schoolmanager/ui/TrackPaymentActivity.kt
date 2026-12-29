@@ -1,7 +1,6 @@
 package com.vidyamandir.schoolmanager.ui
 
-import com.vidyamandir.schoolmanager.util.RoleGuard
-
+import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -18,9 +17,9 @@ import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.databinding.ActivityStudentManagementBinding
 import com.vidyamandir.schoolmanager.databinding.ItemMonthFeeBinding
 import com.vidyamandir.schoolmanager.util.PaymentReceiptPdf
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import com.vidyamandir.schoolmanager.util.ThermalReceiptPrinter
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -37,6 +36,7 @@ class TrackPaymentActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!RoleGuard.requirePermission(this, RoleGuard.PERM_TRACK_PAYMENT)) return
+
         binding = ActivityStudentManagementBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -50,9 +50,9 @@ class TrackPaymentActivity : AppCompatActivity() {
 
         summary = TextView(this).apply {
             textSize = 16f
-            setTextColor(android.graphics.Color.rgb(15, 61, 110))
+            setTextColor(Color.rgb(15, 61, 110))
             setPadding(18, 18, 18, 18)
-            setBackgroundColor(android.graphics.Color.rgb(239, 246, 255))
+            setBackgroundColor(Color.rgb(239, 246, 255))
         }
 
         val parent = binding.rvStudents.parent as ViewGroup
@@ -67,8 +67,11 @@ class TrackPaymentActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             db.schoolDao().getTodayPayments(cal.timeInMillis).collect { list ->
-                val total = list.sumOf { it.totalAmount }
-                summary.text = "TODAY'S COLLECTION\n₹${String.format(Locale.US, "%.2f", total)}\nTransactions: ${list.size}"
+                val activeList = list.filter { !it.isCancelled }
+                val cancelledCount = list.size - activeList.size
+                val total = activeList.sumOf { it.totalAmount }
+                val cancelNote = if (cancelledCount > 0) " • Cancelled: $cancelledCount" else ""
+                summary.text = "TODAY'S COLLECTION\n₹${String.format(Locale.US, "%.2f", total)}\nActive Transactions: ${activeList.size}$cancelNote"
 
                 binding.rvStudents.adapter = object :
                     RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -92,11 +95,23 @@ class TrackPaymentActivity : AppCompatActivity() {
                         ).format(Date(payment.paymentDate))
 
                         b.tvMonthName.text = "${payment.studentName} (${payment.receiptNo})"
-                        b.tvFeeBreakdown.text =
-                            "Base: ₹${payment.baseAmount} | Fine: ₹${payment.lateFeeAmount} | $time"
-                        b.tvStatusBadge.text = "₹${String.format(Locale.US, "%.2f", payment.totalAmount)}"
+                        val collector = payment.collectedBy.ifBlank { "Admin" }
+                        if (payment.isCancelled) {
+                            b.tvFeeBreakdown.text =
+                                "CANCELLED (${payment.cancelReason.ifBlank { "Voided" }}) • By $collector • $time"
+                            b.tvStatusBadge.text = "CANCELLED"
+                            b.tvStatusBadge.setTextColor(Color.parseColor("#DC2626"))
+                            b.tvStatusBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
+                            b.cbSelectMonth.isChecked = false
+                        } else {
+                            b.tvFeeBreakdown.text =
+                                "Base: ₹${payment.baseAmount} | Fine: ₹${payment.lateFeeAmount} | By $collector | $time"
+                            b.tvStatusBadge.text = "₹${String.format(Locale.US, "%.2f", payment.totalAmount)}"
+                            b.tvStatusBadge.setTextColor(Color.parseColor("#16A34A"))
+                            b.tvStatusBadge.setBackgroundColor(Color.parseColor("#DCFCE7"))
+                            b.cbSelectMonth.isChecked = true
+                        }
                         b.cbSelectMonth.isEnabled = false
-                        b.cbSelectMonth.isChecked = true
 
                         holder.itemView.setOnClickListener {
                             openPaymentReceipt(payment)
@@ -119,8 +134,10 @@ class TrackPaymentActivity : AppCompatActivity() {
             withContext(Dispatchers.Main) {
                 if (isFinishing || isDestroyed) return@withContext
                 if (student == null || file == null) {
-                    Toast.makeText(this@TrackPaymentActivity,
-                        "Student or receipt PDF not found", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this@TrackPaymentActivity,
+                        "Student or receipt PDF not found", Toast.LENGTH_LONG
+                    ).show()
                     return@withContext
                 }
                 showReceiptActions(student, payment, file)
@@ -133,9 +150,16 @@ class TrackPaymentActivity : AppCompatActivity() {
         payment: FeePayment,
         file: java.io.File
     ) {
+        val canCancel = RoleGuard.isAdmin(this) && !payment.isCancelled
+        val options = if (canCancel) {
+            arrayOf("View PDF", "Print PDF", "Thermal Printer", "Share PDF", "Cancel / Void Receipt")
+        } else {
+            arrayOf("View PDF", "Print PDF", "Thermal Printer", "Share PDF")
+        }
+
         AlertDialog.Builder(this)
-            .setTitle(payment.receiptNo)
-            .setItems(arrayOf("View PDF", "Print PDF", "Thermal Printer", "Share PDF")) { _, choice ->
+            .setTitle(if (payment.isCancelled) "${payment.receiptNo} (CANCELLED)" else payment.receiptNo)
+            .setItems(options) { _, choice ->
                 runCatching {
                     when (choice) {
                         0 -> PaymentReceiptPdf.view(this, file)
@@ -144,10 +168,13 @@ class TrackPaymentActivity : AppCompatActivity() {
                             this, PaymentReceiptPdf.thermalText(student, payment)
                         )
                         3 -> PaymentReceiptPdf.share(this, file)
+                        4 -> StudentReceiptActions.promptCancelReceipt(this, lifecycleScope, db, payment) {}
                     }
                 }.onFailure {
-                    Toast.makeText(this, "Receipt action failed: ${it.message}",
-                        Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this, "Receipt action failed: ${it.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
             .setNegativeButton("Cancel", null)

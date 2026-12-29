@@ -31,6 +31,7 @@ import com.vidyamandir.schoolmanager.databinding.ActivityResultPublishBinding
 import com.vidyamandir.schoolmanager.databinding.ItemPublishMarkInputBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.IdGenerator
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.Dispatchers
@@ -499,7 +500,7 @@ class ResultPublishActivity : AppCompatActivity() {
                     val dao = db.schoolDao()
 
                     if (dao.getSubjectsForExam(exam.id).isEmpty() && subjectsSnapshot.isNotEmpty()) {
-                        val toSave = subjectsSnapshot.map { it.copy(id = 0, examId = exam.id) }
+                        val toSave = subjectsSnapshot.map { it.copy(id = IdGenerator.nextId(this@ResultPublishActivity), examId = exam.id) }
                         val ids = dao.insertExamSubjects(toSave)
                         recoveredSubjectsForSync = toSave.mapIndexed { idx, sub ->
                             sub.copy(id = ids.getOrNull(idx) ?: sub.id)
@@ -542,7 +543,7 @@ class ResultPublishActivity : AppCompatActivity() {
                         if (newApprovalStatus == "PENDING") pendingSubmittedCount++
 
                         val result = ExamResult(
-                            id = existing?.id ?: 0,
+                            id = existing?.id ?: IdGenerator.nextId(this@ResultPublishActivity),
                             studentId = student.id,
                             examName = exam.examName,
                             academicYear = exam.academicYear,
@@ -572,7 +573,7 @@ class ResultPublishActivity : AppCompatActivity() {
 
                     val existingSummary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
                     val summaryObj = StudentExamSummary(
-                        id = existingSummary?.id ?: 0,
+                        id = existingSummary?.id ?: IdGenerator.nextId(this@ResultPublishActivity),
                         studentId = student.id,
                         examName = exam.examName,
                         academicYear = exam.academicYear,

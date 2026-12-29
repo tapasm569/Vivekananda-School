@@ -18,8 +18,11 @@ import com.vidyamandir.schoolmanager.data.SchoolClass
 import com.vidyamandir.schoolmanager.databinding.ActivityClassManagementBinding
 import com.vidyamandir.schoolmanager.databinding.ItemMonthFeeBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
+import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.IdGenerator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -151,9 +154,11 @@ class ClassManagementActivity : AppCompatActivity() {
                 }
 
                 val isEdit = editingClassId != null
-                val oldClassName = if (isEdit) classList.firstOrNull { it.id == editingClassId }?.className else null
+                val oldClassObj = if (isEdit) classList.firstOrNull { it.id == editingClassId } else null
+                val oldClassName = oldClassObj?.className
+                val oldClassFee = oldClassObj?.monthlyFee
                 val schoolClass = SchoolClass(
-                    id = editingClassId ?: 0L,
+                    id = editingClassId ?: IdGenerator.nextId(this@ClassManagementActivity),
                     className = name,
                     monthlyFee = fee,
                     hasSections = hasSections,
@@ -201,12 +206,61 @@ class ClassManagementActivity : AppCompatActivity() {
                     Toast.LENGTH_SHORT
                 ).show()
 
+                if (isEdit && oldClassFee != null && kotlin.math.abs(oldClassFee - fee) > 0.01) {
+                    promptCascadeClassFeeUpdate(name, oldClassFee, fee)
+                }
+
             } catch (e: Exception) {
                 Toast.makeText(
                     this@ClassManagementActivity,
                     "Error: ${e.message}", Toast.LENGTH_LONG
                 ).show()
             }
+        }
+    }
+
+
+    private fun promptCascadeClassFeeUpdate(className: String, oldFee: Double, newFee: Double) {
+        lifecycleScope.launch {
+            val studentsInClass = withContext(Dispatchers.IO) {
+                db.schoolDao().getStudentsByClassName(className).filter { it.isActive }
+            }
+            if (studentsInClass.isEmpty()) return@launch
+
+            AlertDialog.Builder(this@ClassManagementActivity)
+                .setTitle("Update Existing Students' Fee?")
+                .setMessage(
+                    "Monthly fee for $className changed from ₹$oldFee to ₹$newFee.\n\n" +
+                        "Update all ${studentsInClass.size} active student(s) in $className to ₹$newFee/month?\n\n" +
+                        "(Already-paid past months will stay marked PAID with no extra due.)"
+                )
+                .setNegativeButton("Class Only", null)
+                .setPositiveButton("Update All Students") { _, _ ->
+                    lifecycleScope.launch {
+                        withContext(Dispatchers.IO) {
+                            val dao = db.schoolDao()
+                            studentsInClass.forEach { st ->
+                                if (newFee > st.monthlyFee + 0.01) {
+                                    val payments = dao.getAllStudentPayments(st.id).first()
+                                    val locked = FeeCalculator.lockPaidMonthsBeforeFeeRaise(st, payments)
+                                    if (locked != null) {
+                                        dao.recordPayment(locked)
+                                        FirebaseSyncManager.syncPayment(locked)
+                                    }
+                                }
+                                val updatedSt = st.copy(monthlyFee = newFee)
+                                dao.updateStudent(updatedSt)
+                                FirebaseSyncManager.syncStudent(updatedSt)
+                            }
+                        }
+                        Toast.makeText(
+                            this@ClassManagementActivity,
+                            "Updated ${studentsInClass.size} student(s) in $className to ₹$newFee/month!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                .show()
         }
     }
 

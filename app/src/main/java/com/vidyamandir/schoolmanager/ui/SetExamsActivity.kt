@@ -24,6 +24,7 @@ import com.vidyamandir.schoolmanager.databinding.ItemExamSubjectConfigBinding
 import com.vidyamandir.schoolmanager.databinding.ItemMonthFeeBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.IdGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -310,6 +311,7 @@ class SetExamsActivity : AppCompatActivity() {
                             updated
                         } else {
                             val newExam = ExamDefinition(
+                                id = IdGenerator.nextId(this@SetExamsActivity),
                                 examName = examName,
                                 targetClass = selectedClass,
                                 examDate = examDate,
@@ -326,6 +328,7 @@ class SetExamsActivity : AppCompatActivity() {
                             val wLabel = if (isDrill) "Drill" else item.term3WrittenLabel.ifBlank { "Written" }
                             val oLabel = if (isDrill) "W.E." else item.term3OralLabel.ifBlank { "Oral/Practical" }
                             ExamSubject(
+                                id = IdGenerator.nextId(this@SetExamsActivity),
                                 examId = examId,
                                 subjectName = item.name.trim(),
                                 fullMarks = item.fullMarks,

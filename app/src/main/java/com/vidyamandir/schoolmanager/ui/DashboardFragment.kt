@@ -137,7 +137,7 @@ class DashboardFragment : Fragment() {
                 set(Calendar.MILLISECOND, 0)
             }
             val todayList = db.schoolDao().getTodayPayments(cal.timeInMillis).first()
-            val todayTotal = todayList.sumOf { it.totalAmount }
+            val todayTotal = todayList.filter { !it.isCancelled }.sumOf { it.totalAmount }
 
             withContext(Dispatchers.Main) {
                 _binding?.tvDailyCollection?.text = "₹${String.format(java.util.Locale.US, "%.2f", todayTotal)}"
@@ -160,10 +160,8 @@ class DashboardFragment : Fragment() {
             for (student in students) {
                 if (student.admissionYear > currentYear) continue
                 val payments = paymentsByStudent[student.id].orEmpty()
-                val paidAmounts = FeeCalculator.parsePaidMonthAmounts(payments, student.monthlyFee)
-                val fineSettled = FeeCalculator.parseFineSettledPeriodKeys(payments)
-                val outstanding = FeeCalculator.calculateDueMonthsWithAmounts(
-                    student, paidAmounts, rules, fineSettledPeriodKeys = fineSettled
+                val outstanding = FeeCalculator.calculateDueMonthsWithLedger(
+                    student, payments, rules
                 ).any { it.isDue && !it.isPaid }
 
                 if (outstanding) due++ else paid++

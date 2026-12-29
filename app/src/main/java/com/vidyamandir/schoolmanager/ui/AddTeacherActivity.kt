@@ -12,6 +12,7 @@ import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Teacher
 import com.vidyamandir.schoolmanager.databinding.ActivityAddTeacherBinding
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
+import com.vidyamandir.schoolmanager.util.IdGenerator
 import com.vidyamandir.schoolmanager.util.ImageHelper
 import com.vidyamandir.schoolmanager.util.PasswordHelper
 import com.vidyamandir.schoolmanager.util.RoleGuard
@@ -122,6 +123,7 @@ class AddTeacherActivity : AppCompatActivity() {
             }
 
             val teacher = Teacher(
+                id = IdGenerator.nextId(this@AddTeacherActivity),
                 name = name,
                 phone = phone,
                 password = PasswordHelper.hash(password),
