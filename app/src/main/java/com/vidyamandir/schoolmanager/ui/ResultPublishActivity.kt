@@ -1,6 +1,5 @@
 package com.vidyamandir.schoolmanager.ui
 
-import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -32,8 +31,8 @@ import com.vidyamandir.schoolmanager.databinding.ActivityResultPublishBinding
 import com.vidyamandir.schoolmanager.databinding.ItemPublishMarkInputBinding
 import com.vidyamandir.schoolmanager.domain.GradeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
-import com.vidyamandir.schoolmanager.util.RoleGuard
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
+import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -106,6 +105,10 @@ class ResultPublishActivity : AppCompatActivity() {
     private var classStudents: List<Student> = emptyList()
     private var currentStudentIndex = 0
     private var subjectsObserveJob: Job? = null
+    private var loadMarksJob: Job? = null
+
+    private var isLoadingStudentMarks = false
+    private var isSavingMarks = false
 
     private val subjectRows = mutableListOf<PublishSubjectRow>()
     private var userRole = "ADMIN"
@@ -114,13 +117,14 @@ class ResultPublishActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_PUBLISH_RESULT)) return
+
         binding = ActivityResultPublishBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         db = AppDatabase.getDatabase(this, lifecycleScope)
         binding.toolbar.setNavigationOnClickListener { finish() }
 
-        if (!RoleGuard.requirePermission(this, RoleGuard.PERM_PUBLISH_RESULT)) return
         userRole = RoleGuard.getRole(this) ?: RoleGuard.ROLE_ADMIN
         loggedInTeacherName = if (RoleGuard.isAdmin(this)) "Admin" else RoleGuard.getTeacherName(this)
         val canExportPdf = RoleGuard.hasPermission(this, RoleGuard.PERM_EXPORT_MARKSHEET)
@@ -140,6 +144,12 @@ class ResultPublishActivity : AppCompatActivity() {
 
         loadExams()
         setupListeners()
+    }
+
+    private fun setActionButtonsEnabled(enabled: Boolean) {
+        binding.btnSaveMarks.isEnabled = enabled
+        binding.btnSaveAndNext.isEnabled = enabled
+        binding.btnGeneratePdf.isEnabled = enabled
     }
 
     private fun updateOverallSummary() {
@@ -171,6 +181,7 @@ class ResultPublishActivity : AppCompatActivity() {
                     onExamChosen(examsList[0])
                 } else {
                     binding.tvTargetClassBanner.text = "No exams set yet! Go to 'SET EXAMS' first."
+                    setActionButtonsEnabled(false)
                 }
             }
         }
@@ -213,6 +224,9 @@ class ResultPublishActivity : AppCompatActivity() {
         binding.tvTargetClassBanner.text = "Class: ${exam.targetClass} • Session: ${exam.academicYear} • Date: ${exam.examDate}"
 
         subjectsObserveJob?.cancel()
+        loadMarksJob?.cancel()
+        setActionButtonsEnabled(false)
+
         subjectsObserveJob = lifecycleScope.launch {
             val dao = db.schoolDao()
             val studentsForClass = withContext(Dispatchers.IO) {
@@ -232,12 +246,10 @@ class ResultPublishActivity : AppCompatActivity() {
                 Toast.makeText(this@ResultPublishActivity, "No active students in ${exam.targetClass}", Toast.LENGTH_SHORT).show()
             }
 
-            // Live-observe exam_subjects so synced subjects pop in automatically after clear-data
             dao.observeSubjectsForExam(exam.id).collect { syncedSubjects ->
                 val effectiveSubjects = if (syncedSubjects.isNotEmpty()) {
                     syncedSubjects
                 } else {
-                    // Fallback recovery from existing exam_results or class subject config
                     withContext(Dispatchers.IO) {
                         val classIds = classStudents.map { it.id }.toSet()
                         val existingResults = dao.getResultsForExam(exam.examName, exam.academicYear)
@@ -290,6 +302,8 @@ class ResultPublishActivity : AppCompatActivity() {
                 updateOverallSummary()
                 if (classStudents.isNotEmpty()) {
                     loadCurrentStudentMarks()
+                } else {
+                    setActionButtonsEnabled(false)
                 }
             }
         }
@@ -298,31 +312,60 @@ class ResultPublishActivity : AppCompatActivity() {
     private fun loadCurrentStudentMarks() {
         val exam = selectedExam ?: return
         val student = classStudents.getOrNull(currentStudentIndex) ?: return
+        val targetStudentId = student.id
+        val targetExamId = exam.id
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            val dao = db.schoolDao()
+        loadMarksJob?.cancel()
+        isLoadingStudentMarks = true
+        setActionButtonsEnabled(false)
 
-            subjectRows.forEach { row ->
-                val existing = dao.getExistingExamResult(
-                    student.id, exam.examName, exam.academicYear, row.subjectName.trim()
-                )
-                row.term1Marks = existing?.term1Marks ?: 0
-                row.term2Marks = existing?.term2Marks ?: 0
-                row.term3WrittenMarks = when {
-                    existing == null -> 0
-                    existing.term3WrittenMarks > 0 -> existing.term3WrittenMarks
-                    else -> existing.writtenMarks
+        // Reset rows immediately so previous student's marks can never leak into next student
+        subjectRows.forEach {
+            it.term1Marks = 0
+            it.term2Marks = 0
+            it.term3WrittenMarks = 0
+            it.term3OralMarks = 0
+        }
+        adapter.notifyDataSetChanged()
+
+        val rowKeys = subjectRows.map { it.subjectName.trim() }
+
+        loadMarksJob = lifecycleScope.launch {
+            try {
+                val (loadedBySubject, summary) = withContext(Dispatchers.IO) {
+                    val dao = db.schoolDao()
+                    val map = mutableMapOf<String, ExamResult?>()
+                    rowKeys.forEach { subName ->
+                        map[subName.lowercase()] = dao.getExistingExamResult(
+                            targetStudentId, exam.examName, exam.academicYear, subName
+                        )
+                    }
+                    val sum = dao.getStudentExamSummary(targetStudentId, exam.examName, exam.academicYear)
+                    Pair(map, sum)
                 }
-                row.term3OralMarks = when {
-                    existing == null -> 0
-                    existing.term3OralMarks > 0 -> existing.term3OralMarks
-                    else -> existing.oralMarks
+
+                if (selectedExam?.id != targetExamId ||
+                    classStudents.getOrNull(currentStudentIndex)?.id != targetStudentId
+                ) {
+                    return@launch
                 }
-            }
 
-            val summary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
+                subjectRows.forEach { row ->
+                    val existing = loadedBySubject[row.subjectName.trim().lowercase()]
+                    row.term1Marks = existing?.term1Marks ?: 0
+                    row.term2Marks = existing?.term2Marks ?: 0
+                    row.term3WrittenMarks = when {
+                        existing == null -> 0
+                        existing.term3WrittenMarks > 0 -> existing.term3WrittenMarks
+                        else -> existing.writtenMarks
+                    }
+                    row.term3OralMarks = when {
+                        existing == null -> 0
+                        existing.term3OralMarks > 0 -> existing.term3OralMarks
+                        else -> existing.oralMarks
+                    }
+                }
 
-            withContext(Dispatchers.Main) {
                 adapter.notifyDataSetChanged()
                 updateOverallSummary()
                 binding.etProgress.setText(summary?.progress ?: "")
@@ -330,16 +373,25 @@ class ResultPublishActivity : AppCompatActivity() {
                 binding.etCharacter.setText(summary?.character ?: "Good")
                 binding.etPosition.setText(summary?.positionInClass ?: "")
                 binding.etRemarks.setText(summary?.remarks ?: "")
+            } finally {
+                if (selectedExam?.id == targetExamId &&
+                    classStudents.getOrNull(currentStudentIndex)?.id == targetStudentId
+                ) {
+                    isLoadingStudentMarks = false
+                    if (!isSavingMarks) setActionButtonsEnabled(true)
+                }
             }
         }
     }
 
     private fun setupListeners() {
         binding.actvExamSelect.setOnItemClickListener { _, _, position, _ ->
+            if (isSavingMarks) return@setOnItemClickListener
             onExamChosen(examsList[position])
         }
 
         binding.actvStudentSelect.setOnItemClickListener { _, _, position, _ ->
+            if (isSavingMarks) return@setOnItemClickListener
             currentStudentIndex = position
             loadCurrentStudentMarks()
         }
@@ -373,7 +425,7 @@ class ResultPublishActivity : AppCompatActivity() {
         }
 
         binding.btnSaveAndNext.setOnClickListener {
-            saveCurrentStudentMarks {
+            saveCurrentStudentMarks(keepDisabledOnComplete = true) {
                 if (currentStudentIndex < classStudents.size - 1) {
                     currentStudentIndex++
                     val nextStudent = classStudents[currentStudentIndex]
@@ -381,6 +433,7 @@ class ResultPublishActivity : AppCompatActivity() {
                     loadCurrentStudentMarks()
                     Toast.makeText(this, "Next: ${nextStudent.fullName}", Toast.LENGTH_SHORT).show()
                 } else {
+                    setActionButtonsEnabled(true)
                     Toast.makeText(this, "All students in this class completed!", Toast.LENGTH_LONG).show()
                 }
             }
@@ -393,7 +446,15 @@ class ResultPublishActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveCurrentStudentMarks(onComplete: () -> Unit) {
+    private fun saveCurrentStudentMarks(
+        keepDisabledOnComplete: Boolean = false,
+        onComplete: () -> Unit
+    ) {
+        if (isLoadingStudentMarks || isSavingMarks) {
+            Toast.makeText(this, "Please wait, loading student marks...", Toast.LENGTH_SHORT).show()
+            return
+        }
+
         val exam = selectedExam
         val student = classStudents.getOrNull(currentStudentIndex)
         if (exam == null || student == null) {
@@ -401,7 +462,8 @@ class ResultPublishActivity : AppCompatActivity() {
             return
         }
 
-        val allErrors = subjectRows.flatMap { it.validationErrors() }
+        val snapshotRows = subjectRows.map { it.copy() }
+        val allErrors = snapshotRows.flatMap { it.validationErrors() }
         if (allErrors.isNotEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("Invalid Marks Entered")
@@ -415,13 +477,16 @@ class ResultPublishActivity : AppCompatActivity() {
             return
         }
 
-        // Only Admin (or a user explicitly granted Approve Marksheet permission) saves directly as APPROVED
         val canAutoApprove = RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)
         val progress = binding.etProgress.text?.toString()?.trim().orEmpty()
         val attendance = binding.etAttendance.text?.toString()?.trim().orEmpty().ifBlank { "Regular" }
         val character = binding.etCharacter.text?.toString()?.trim().orEmpty().ifBlank { "Good" }
         val position = binding.etPosition.text?.toString()?.trim().orEmpty()
         val remarks = binding.etRemarks.text?.toString()?.trim().orEmpty()
+        val subjectsSnapshot = selectedExamSubjects.toList()
+
+        isSavingMarks = true
+        setActionButtonsEnabled(false)
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -433,15 +498,15 @@ class ResultPublishActivity : AppCompatActivity() {
                 db.withTransaction {
                     val dao = db.schoolDao()
 
-                    if (dao.getSubjectsForExam(exam.id).isEmpty() && selectedExamSubjects.isNotEmpty()) {
-                        val toSave = selectedExamSubjects.map { it.copy(id = 0, examId = exam.id) }
+                    if (dao.getSubjectsForExam(exam.id).isEmpty() && subjectsSnapshot.isNotEmpty()) {
+                        val toSave = subjectsSnapshot.map { it.copy(id = 0, examId = exam.id) }
                         val ids = dao.insertExamSubjects(toSave)
                         recoveredSubjectsForSync = toSave.mapIndexed { idx, sub ->
                             sub.copy(id = ids.getOrNull(idx) ?: sub.id)
                         }
                     }
 
-                    subjectRows.distinctBy { it.subjectName.trim().lowercase() }.forEach { row ->
+                    snapshotRows.distinctBy { it.subjectName.trim().lowercase() }.forEach { row ->
                         val subjectName = row.subjectName.trim()
                         val existing = dao.getExistingExamResult(
                             student.id, exam.examName, exam.academicYear, subjectName
@@ -468,10 +533,6 @@ class ResultPublishActivity : AppCompatActivity() {
                         val marksChanged = existing == null ||
                             t1 != oldT1 || t2 != oldT2 || t3w != oldT3W || t3o != oldT3O
 
-                        // For Teachers without approval rights:
-                        // - Skip untouched 0-mark rows so blank subjects don't flood Approval
-                        // - Skip unchanged subjects so previously approved subjects stay APPROVED
-                        // - Any newly entered or edited subject ALWAYS becomes PENDING for Admin approval
                         if (!canAutoApprove) {
                             if (existing == null && total == 0) return@forEach
                             if (existing != null && !marksChanged) return@forEach
@@ -530,7 +591,9 @@ class ResultPublishActivity : AppCompatActivity() {
                 savedSummaryForSync?.let { FirebaseSyncManager.syncStudentExamSummary(it) }
 
                 withContext(Dispatchers.Main) {
+                    isSavingMarks = false
                     if (!canAutoApprove && pendingSubmittedCount == 0) {
+                        setActionButtonsEnabled(true)
                         Toast.makeText(
                             this@ResultPublishActivity,
                             "No new or changed marks to submit for approval.",
@@ -544,11 +607,14 @@ class ResultPublishActivity : AppCompatActivity() {
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
+                        if (!keepDisabledOnComplete) setActionButtonsEnabled(true)
                         onComplete()
                     }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
+                    isSavingMarks = false
+                    setActionButtonsEnabled(true)
                     Toast.makeText(this@ResultPublishActivity, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
@@ -556,15 +622,23 @@ class ResultPublishActivity : AppCompatActivity() {
     }
 
     private fun generateAndOpenPdf() {
+        if (!RoleGuard.hasPermission(this, RoleGuard.PERM_EXPORT_MARKSHEET)) {
+            Toast.makeText(this, "PDF export not permitted by Admin", Toast.LENGTH_SHORT).show()
+            return
+        }
         val student = classStudents.getOrNull(currentStudentIndex) ?: return
         val exam = selectedExam ?: return
 
         lifecycleScope.launch(Dispatchers.IO) {
             val dao = db.schoolDao()
+            // Strict APPROVED filter so unapproved/pending marks can NEVER print on a report card
             val examResults = dao.getStudentExamResultsForYear(student.id, exam.examName, exam.academicYear)
+                .filter { it.approvalStatus.equals("APPROVED", ignoreCase = true) }
             val allExamResults = dao.getResultsForExam(exam.examName, exam.academicYear)
             val classIds = classStudents.map { it.id }.toSet()
-            val classResults = allExamResults.filter { it.studentId in classIds && (it.approvalStatus.equals("APPROVED", true) || it.studentId == student.id) }
+            val classResults = allExamResults.filter {
+                it.studentId in classIds && it.approvalStatus.equals("APPROVED", ignoreCase = true)
+            }
 
             val highestBySubject = classResults
                 .groupBy { it.subjectName.trim().lowercase() }
@@ -574,13 +648,19 @@ class ResultPublishActivity : AppCompatActivity() {
                 .groupBy { it.studentId }
                 .mapValues { (_, list) -> list.sumOf { it.obtainedMarks } }
             val myTotal = totalsByStudent[student.id] ?: 0
-            val rankNum = GradeCalculator.calculateDenseRank(myTotal, totalsByStudent.values)
+            val rankNum = if (totalsByStudent.containsKey(student.id)) {
+                GradeCalculator.calculateDenseRank(myTotal, totalsByStudent.values)
+            } else 0
 
             val summary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
 
             withContext(Dispatchers.Main) {
                 if (examResults.isEmpty()) {
-                    Toast.makeText(this@ResultPublishActivity, "Please save marks first", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this@ResultPublishActivity,
+                        "No approved marks found for this student. Approve marks first.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     return@withContext
                 }
                 try {

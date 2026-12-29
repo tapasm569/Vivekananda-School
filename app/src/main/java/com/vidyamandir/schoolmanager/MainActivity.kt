@@ -916,13 +916,27 @@ class MainActivity : AppCompatActivity() {
             ).show()
 
             try {
-                withContext(Dispatchers.IO) {
+                FirebaseSyncManager.pauseRealtimeListeners()
+                val pushedToCloud = withContext(Dispatchers.IO) {
                     SchoolDataBackup.restoreBackup(this@MainActivity, uri)
+                    FirebaseSyncManager.setPendingBackupPush(this@MainActivity, true)
+                    val pushed = FirebaseSyncManager.replaceCloudWithLocalBackup(this@MainActivity)
+                    if (pushed) {
+                        FirebaseSyncManager.setPendingBackupPush(this@MainActivity, false)
+                    }
+                    pushed
+                }
+                if (pushedToCloud) {
+                    FirebaseSyncManager.resumeRealtimeListeners(this@MainActivity)
                 }
 
                 Toast.makeText(
                     applicationContext,
-                    "Restore successful. Please log in again.",
+                    if (pushedToCloud) {
+                        "Restore successful & synced to cloud. Please log in again."
+                    } else {
+                        "Restored locally. Cloud will update when online. Please log in again."
+                    },
                     Toast.LENGTH_LONG
                 ).show()
 
@@ -938,6 +952,7 @@ class MainActivity : AppCompatActivity() {
                 finish()
 
             } catch (error: Exception) {
+                FirebaseSyncManager.resumeRealtimeListeners(this@MainActivity)
                 Toast.makeText(
                     this@MainActivity,
                     "Restore failed: ${error.message}",

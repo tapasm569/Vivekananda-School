@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.google.firebase.database.Exclude
 import com.google.firebase.database.IgnoreExtraProperties
+import com.google.firebase.database.PropertyName
 
 @IgnoreExtraProperties
 @Entity(tableName = "classes")
@@ -61,6 +62,8 @@ data class Student(
     @ColumnInfo(defaultValue = "2026")
     val admissionYear: Int = 2026,
     val monthlyFee: Double = 0.0,
+    @get:PropertyName("isActive")
+    @field:PropertyName("isActive")
     val isActive: Boolean = true
 ) {
     @get:Exclude

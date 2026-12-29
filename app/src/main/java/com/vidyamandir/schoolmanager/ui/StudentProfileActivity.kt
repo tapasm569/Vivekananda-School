@@ -353,6 +353,22 @@ class StudentProfileActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
+                val duplicate = withContext(Dispatchers.IO) {
+                    db.schoolDao().getAllActiveStudents().first().any {
+                        it.id != old.id &&
+                            it.className.equals(updated.className, ignoreCase = true) &&
+                            it.section.equals(updated.section, ignoreCase = true) &&
+                            it.rollNo == updated.rollNo
+                    }
+                }
+                if (duplicate) {
+                    Toast.makeText(
+                        this@StudentProfileActivity,
+                        "Roll No. ${updated.rollNo} is already used in ${updated.displayClass}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@launch
+                }
                 withContext(Dispatchers.IO) {
                     db.schoolDao().updateStudent(updated)
                     FirebaseSyncManager.syncStudent(updated)

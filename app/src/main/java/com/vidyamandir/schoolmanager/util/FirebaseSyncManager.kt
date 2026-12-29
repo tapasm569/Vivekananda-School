@@ -1,7 +1,10 @@
 package com.vidyamandir.schoolmanager.util
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -27,16 +30,74 @@ object FirebaseSyncManager {
 
     private const val TAG = "FirebaseSyncManager"
     const val DATABASE_URL = "https://vidyamandir-a3340-default-rtdb.asia-southeast1.firebasedatabase.app"
+    private const val SYNC_PREFS = "vv_sync_state"
+    private const val KEY_CLOUD_PROFILE_SYNCED = "cloud_profile_synced"
+    private const val KEY_PENDING_BACKUP_PUSH = "pending_backup_cloud_push"
 
     private var rtdbInstance: FirebaseDatabase? = null
     @Volatile private var initialized = false
     @Volatile private var listenersStarted = false
+    @Volatile private var listenersPaused = false
+
+    private val activeListeners = mutableListOf<Pair<DatabaseReference, ValueEventListener>>()
 
     fun getDatabase(): FirebaseDatabase {
         rtdbInstance?.let { return it }
         val db = FirebaseDatabase.getInstance(DATABASE_URL)
+        // Enable offline disk persistence so offline writes survive app kills & flush on reconnect
+        runCatching { db.setPersistenceEnabled(true) }
         rtdbInstance = db
         return db
+    }
+
+    private fun isNetworkAvailable(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isCloudProfileSynced(context: Context): Boolean =
+        context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CLOUD_PROFILE_SYNCED, false)
+
+    private fun markCloudProfileSynced(context: Context) {
+        context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CLOUD_PROFILE_SYNCED, true)
+            .apply()
+    }
+
+    private fun hasPendingBackupPush(context: Context): Boolean =
+        context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PENDING_BACKUP_PUSH, false)
+
+    fun setPendingBackupPush(context: Context, pending: Boolean) {
+        context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PENDING_BACKUP_PUSH, pending)
+            .apply()
+    }
+
+    private fun <T> attachWriteLog(task: Task<T>, label: String) {
+        task.addOnFailureListener { e ->
+            Log.e(TAG, "Firebase write failed [$label]: ${e.message}", e)
+        }
+    }
+
+    // Properly reads both new "isActive" and legacy "active" keys from Firebase RTDB
+    private fun parseStudentSnapshot(child: DataSnapshot): Student? {
+        val raw = child.getValue(Student::class.java) ?: return null
+        val effectiveActive = when {
+            child.hasChild("isActive") -> child.child("isActive").getValue(Boolean::class.java) ?: raw.isActive
+            child.hasChild("active") -> child.child("active").getValue(Boolean::class.java) ?: raw.isActive
+            else -> raw.isActive
+        }
+        return if (raw.isActive != effectiveActive) raw.copy(isActive = effectiveActive) else raw
     }
 
     fun init(context: Context) {
@@ -49,18 +110,34 @@ object FirebaseSyncManager {
             getDatabase()
             initialized = true
 
+            val startAfterAuth = {
+                if (hasPendingBackupPush(appContext)) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val pushed = runCatching { replaceCloudWithLocalBackup(appContext) }.getOrDefault(false)
+                        if (pushed) {
+                            setPendingBackupPush(appContext, false)
+                            startRealtimeListenerOnce(appContext)
+                        } else {
+                            Log.w(TAG, "Pending backup cloud push deferred until network returns.")
+                        }
+                    }
+                } else {
+                    startRealtimeListenerOnce(appContext)
+                }
+            }
+
             val auth = FirebaseAuth.getInstance()
             if (auth.currentUser != null) {
-                startRealtimeListenerOnce(appContext)
+                startAfterAuth()
             } else {
                 auth.signInAnonymously()
                     .addOnCompleteListener { task ->
                         if (task.isSuccessful) {
                             Log.d(TAG, "Firebase anonymous auth active (uid=${auth.currentUser?.uid})")
                         } else {
-                            Log.w(TAG, "Anonymous auth unavailable (enable it in Firebase Console): ${task.exception?.message}")
+                            Log.w(TAG, "Anonymous auth unavailable: ${task.exception?.message}")
                         }
-                        startRealtimeListenerOnce(appContext)
+                        startAfterAuth()
                     }
             }
             Log.d(TAG, "Connected to Firebase RTDB: $DATABASE_URL")
@@ -71,16 +148,36 @@ object FirebaseSyncManager {
 
     private fun startRealtimeListenerOnce(context: Context) {
         synchronized(this) {
-            if (listenersStarted) return
+            if (listenersStarted || listenersPaused) return
             listenersStarted = true
         }
         startRealtimeListener(context)
     }
 
-    // Ensures Firebase anonymous auth + pulls latest school_profile & teachers on clear-data login
+    fun pauseRealtimeListeners() {
+        synchronized(this) {
+            listenersPaused = true
+            activeListeners.forEach { (ref, listener) ->
+                runCatching { ref.removeEventListener(listener) }
+            }
+            activeListeners.clear()
+            listenersStarted = false
+        }
+    }
+
+    fun resumeRealtimeListeners(context: Context) {
+        synchronized(this) {
+            listenersPaused = false
+        }
+        startRealtimeListenerOnce(context.applicationContext)
+    }
+
+    // Ensures live network + downloads latest school_profile & teachers before fresh-install login
     suspend fun refreshAuthData(context: Context): Boolean = withContext(Dispatchers.IO) {
         try {
             val appContext = context.applicationContext
+            if (!isNetworkAvailable(appContext)) return@withContext false
+
             if (FirebaseApp.getApps(appContext).isEmpty()) {
                 FirebaseApp.initializeApp(appContext)
             }
@@ -89,7 +186,7 @@ object FirebaseSyncManager {
                 runCatching { Tasks.await(auth.signInAnonymously(), 6, TimeUnit.SECONDS) }
             }
             val rtdb = getDatabase()
-            val profileSnap = Tasks.await(rtdb.getReference("school_profile").get(), 8, TimeUnit.SECONDS)
+            val profileSnap = Tasks.await(rtdb.getReference("school_profile").get(), 10, TimeUnit.SECONDS)
             if (profileSnap.exists()) {
                 val prefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
                 val editor = prefs.edit()
@@ -100,7 +197,9 @@ object FirebaseSyncManager {
                 }
                 editor.apply()
             }
-            val teachersSnap = Tasks.await(rtdb.getReference("teachers").get(), 8, TimeUnit.SECONDS)
+            markCloudProfileSynced(appContext)
+
+            val teachersSnap = Tasks.await(rtdb.getReference("teachers").get(), 10, TimeUnit.SECONDS)
             val teachers = teachersSnap.children.mapNotNull { it.getValue(Teacher::class.java) }
             val scope = CoroutineScope(Dispatchers.IO)
             val dao = AppDatabase.getDatabase(appContext, scope).schoolDao()
@@ -126,18 +225,29 @@ object FirebaseSyncManager {
 
         fun currentDao(): SchoolDao = AppDatabase.getDatabase(appContext, scope).schoolDao()
 
+        fun register(ref: DatabaseReference, listener: ValueEventListener) {
+            synchronized(this) {
+                if (listenersPaused) return
+                ref.addValueEventListener(listener)
+                activeListeners.add(ref to listener)
+            }
+        }
+
         fun <T : Any> listenList(
             path: String,
             clazz: Class<T>,
             allowEmpty: Boolean = false,
+            customParser: ((DataSnapshot) -> T?)? = null,
             onData: suspend (SchoolDao, List<T>) -> Unit
         ) {
-            db.getReference(path).addValueEventListener(object : ValueEventListener {
+            val ref = db.getReference(path)
+            val listener = object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
+                    if (listenersPaused) return
                     val list = mutableListOf<T>()
                     for (child in snapshot.children) {
                         try {
-                            val item = child.getValue(clazz)
+                            val item = customParser?.invoke(child) ?: child.getValue(clazz)
                             if (item != null) list.add(item)
                         } catch (e: Exception) {
                             Log.e(TAG, "Error parsing item in $path: ${e.message}")
@@ -145,6 +255,7 @@ object FirebaseSyncManager {
                     }
                     if (list.isNotEmpty() || allowEmpty) {
                         scope.launch {
+                            if (listenersPaused) return@launch
                             try {
                                 onData(currentDao(), list)
                             } catch (e: Exception) {
@@ -157,7 +268,8 @@ object FirebaseSyncManager {
                 override fun onCancelled(error: DatabaseError) {
                     Log.w(TAG, "Listener cancelled for $path: ${error.message}")
                 }
-            })
+            }
+            register(ref, listener)
         }
 
         listenList("classes", SchoolClass::class.java, allowEmpty = true) { dao, classes ->
@@ -183,7 +295,7 @@ object FirebaseSyncManager {
             }
         }
 
-        listenList("students", Student::class.java) { dao, students ->
+        listenList("students", Student::class.java, customParser = ::parseStudentSnapshot) { dao, students ->
             syncMutex.withLock {
                 students.forEach { dao.insertStudent(it) }
                 if (cachedExamResults.isNotEmpty()) dao.insertResults(cachedExamResults)
@@ -254,9 +366,12 @@ object FirebaseSyncManager {
             }
         }
 
-        db.getReference("school_profile").addValueEventListener(object : ValueEventListener {
+        val profileRef = db.getReference("school_profile")
+        val profileListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
+                if (listenersPaused) return
                 if (!snapshot.exists()) return
+                markCloudProfileSynced(appContext)
                 val prefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
                 val editor = prefs.edit()
                 snapshot.children.forEach { child ->
@@ -270,9 +385,11 @@ object FirebaseSyncManager {
             override fun onCancelled(error: DatabaseError) {
                 Log.w(TAG, "Listener error for school_profile: ${error.message}")
             }
-        })
+        }
+        register(profileRef, profileListener)
     }
 
+    // SAFE ADDITIVE MERGE: updates individual child paths so an older phone NEVER erases newer cloud records
     fun syncAllLocalToCloud(
         context: Context,
         scope: CoroutineScope,
@@ -280,7 +397,8 @@ object FirebaseSyncManager {
     ) {
         scope.launch(Dispatchers.IO) {
             try {
-                val db = AppDatabase.getDatabase(context.applicationContext, scope)
+                val appContext = context.applicationContext
+                val db = AppDatabase.getDatabase(appContext, scope)
                 val dao = db.schoolDao()
                 val rtdb = getDatabase()
 
@@ -296,40 +414,35 @@ object FirebaseSyncManager {
                 val payments = dao.getAllPayments().first()
                 val rules = dao.getAllLateFeeRules()
 
-                val profilePrefs = context.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+                val updates = hashMapOf<String, Any?>()
+                classes.filter { it.id > 0L }.forEach { updates["classes/${it.id}"] = it }
+                teachers.filter { it.id > 0L }.forEach { updates["teachers/${it.id}"] = it }
+                students.filter { it.id > 0L }.forEach { updates["students/${it.id}"] = it }
+                exams.filter { it.id > 0L }.forEach { updates["exams/${it.id}"] = it }
+                subjects.filter { it.id > 0L }.forEach { updates["exam_subjects/${it.id}"] = it }
+                subjectComponents.filter { it.id > 0L }.forEach { updates["exam_subject_components/${it.id}"] = it }
+                results.filter { it.id > 0L }.forEach { updates["exam_results/${it.id}"] = it }
+                resultComponents.filter { it.id > 0L }.forEach { updates["exam_result_components/${it.id}"] = it }
+                summaries.filter { it.id > 0L }.forEach { updates["student_exam_summaries/${it.id}"] = it }
+                payments.filter { it.id > 0L }.forEach { updates["fee_payments/${it.id}"] = it }
+                if (rules.isNotEmpty()) {
+                    updates["late_fee_rules"] = rules.associateBy { it.id.toString() }
+                }
+
+                val profilePrefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
                 val rawPass = profilePrefs.getString("admin_password", "India360@") ?: "India360@"
-                val safePass = PasswordHelper.hash(rawPass)
-                val profileMap = mapOf(
-                    "school_name" to (profilePrefs.getString("school_name", "Vivekananda Vidyamandir") ?: "Vivekananda Vidyamandir"),
-                    "contact_number" to (profilePrefs.getString("contact_number", "") ?: ""),
-                    "email" to (profilePrefs.getString("email", "") ?: ""),
-                    "address" to (profilePrefs.getString("address", "") ?: ""),
-                    "admin_password" to safePass
-                )
+                updates["school_profile/school_name"] = profilePrefs.getString("school_name", "Vivekananda Vidyamandir") ?: "Vivekananda Vidyamandir"
+                updates["school_profile/contact_number"] = profilePrefs.getString("contact_number", "") ?: ""
+                updates["school_profile/email"] = profilePrefs.getString("email", "") ?: ""
+                updates["school_profile/address"] = profilePrefs.getString("address", "") ?: ""
+                updates["school_profile/admin_password"] = PasswordHelper.ensureHashed(rawPass)
 
-                val rootUpdate = hashMapOf<String, Any?>(
-                    "classes" to classes.associateBy { it.id.toString() },
-                    "teachers" to teachers.associateBy { it.id.toString() },
-                    "students" to students.associateBy { it.id.toString() },
-                    "exams" to exams.associateBy { it.id.toString() },
-                    "exam_subjects" to subjects.associateBy { it.id.toString() },
-                    "exam_subject_components" to subjectComponents.associateBy { it.id.toString() },
-                    "exam_results" to results.associateBy { it.id.toString() },
-                    "exam_result_components" to resultComponents.associateBy { it.id.toString() },
-                    "student_exam_summaries" to summaries.associateBy { it.id.toString() },
-                    "fee_payments" to payments.associateBy { it.id.toString() },
-                    "late_fee_rules" to rules.associateBy { it.id.toString() },
-                    "school_profile" to profileMap
-                )
-
-                val totalCount = classes.size + teachers.size + students.size + exams.size +
-                    subjects.size + subjectComponents.size + results.size +
-                    resultComponents.size + summaries.size + payments.size + rules.size + 1
-
-                Tasks.await(rtdb.reference.updateChildren(rootUpdate), 30, TimeUnit.SECONDS)
+                if (updates.isNotEmpty()) {
+                    Tasks.await(rtdb.reference.updateChildren(updates), 30, TimeUnit.SECONDS)
+                }
 
                 withContext(Dispatchers.Main) {
-                    onComplete?.invoke(true, "All $totalCount records successfully synced to Firebase Cloud!")
+                    onComplete?.invoke(true, "Safely merged ${updates.size} local records to Firebase Cloud!")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Sync to cloud failed: ${e.message}", e)
@@ -337,6 +450,66 @@ object FirebaseSyncManager {
                     onComplete?.invoke(false, "Sync failed: ${e.message ?: "Network error"}")
                 }
             }
+        }
+    }
+
+    // FULL CLOUD REPLACE: called ONLY after an explicit Backup Restore so cloud matches the restored snapshot
+    suspend fun replaceCloudWithLocalBackup(context: Context): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val appContext = context.applicationContext
+            if (!isNetworkAvailable(appContext)) return@withContext false
+
+            val auth = FirebaseAuth.getInstance()
+            if (auth.currentUser == null) {
+                runCatching { Tasks.await(auth.signInAnonymously(), 6, TimeUnit.SECONDS) }
+            }
+            val scope = CoroutineScope(Dispatchers.IO)
+            val dao = AppDatabase.getDatabase(appContext, scope).schoolDao()
+            val rtdb = getDatabase()
+
+            val classes = dao.getAllClasses().first()
+            val teachers = dao.getAllTeachers().first()
+            val students = dao.getAllStudents()
+            val exams = dao.getAllExams().first()
+            val subjects = dao.getAllExamSubjects()
+            val subjectComponents = dao.getAllExamSubjectComponents()
+            val results = dao.getAllExamResults()
+            val resultComponents = dao.getAllExamResultComponents()
+            val summaries = dao.getAllStudentExamSummaries()
+            val payments = dao.getAllPayments().first()
+            val rules = dao.getAllLateFeeRules()
+
+            val profilePrefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+            val rawPass = profilePrefs.getString("admin_password", "India360@") ?: "India360@"
+            val profileMap = mapOf(
+                "school_name" to (profilePrefs.getString("school_name", "Vivekananda Vidyamandir") ?: "Vivekananda Vidyamandir"),
+                "contact_number" to (profilePrefs.getString("contact_number", "") ?: ""),
+                "email" to (profilePrefs.getString("email", "") ?: ""),
+                "address" to (profilePrefs.getString("address", "") ?: ""),
+                "admin_password" to PasswordHelper.ensureHashed(rawPass)
+            )
+
+            val fullReplace = hashMapOf<String, Any?>(
+                "classes" to classes.associateBy { it.id.toString() },
+                "teachers" to teachers.associateBy { it.id.toString() },
+                "students" to students.associateBy { it.id.toString() },
+                "exams" to exams.associateBy { it.id.toString() },
+                "exam_subjects" to subjects.associateBy { it.id.toString() },
+                "exam_subject_components" to subjectComponents.associateBy { it.id.toString() },
+                "exam_results" to results.associateBy { it.id.toString() },
+                "exam_result_components" to resultComponents.associateBy { it.id.toString() },
+                "student_exam_summaries" to summaries.associateBy { it.id.toString() },
+                "fee_payments" to payments.associateBy { it.id.toString() },
+                "late_fee_rules" to rules.associateBy { it.id.toString() },
+                "school_profile" to profileMap
+            )
+
+            Tasks.await(rtdb.reference.updateChildren(fullReplace), 30, TimeUnit.SECONDS)
+            markCloudProfileSynced(appContext)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "replaceCloudWithLocalBackup failed: ${e.message}", e)
+            false
         }
     }
 
@@ -350,8 +523,9 @@ object FirebaseSyncManager {
             override fun onDataChange(snapshot: DataSnapshot) {
                 scope.launch(Dispatchers.IO) {
                     try {
+                        val appContext = context.applicationContext
                         syncMutex.withLock {
-                            val db = AppDatabase.getDatabase(context.applicationContext, scope)
+                            val db = AppDatabase.getDatabase(appContext, scope)
                             val dao = db.schoolDao()
 
                             val classes = snapshot.child("classes").children.mapNotNull { it.getValue(SchoolClass::class.java) }
@@ -366,7 +540,7 @@ object FirebaseSyncManager {
                                 dao.deleteTeachersNotIn(teachers.map { it.id })
                             }
 
-                            val students = snapshot.child("students").children.mapNotNull { it.getValue(Student::class.java) }
+                            val students = snapshot.child("students").children.mapNotNull(::parseStudentSnapshot)
                             students.forEach { dao.insertStudent(it) }
 
                             val exams = snapshot.child("exams").children.mapNotNull { it.getValue(ExamDefinition::class.java) }
@@ -403,7 +577,8 @@ object FirebaseSyncManager {
 
                             val profileSnap = snapshot.child("school_profile")
                             if (profileSnap.exists()) {
-                                val prefs = context.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+                                markCloudProfileSynced(appContext)
+                                val prefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
                                 val editor = prefs.edit()
                                 profileSnap.children.forEach { child ->
                                     val k = child.key ?: return@forEach
@@ -443,102 +618,130 @@ object FirebaseSyncManager {
                 "contact_number" to (prefs.getString("contact_number", "") ?: ""),
                 "email" to (prefs.getString("email", "") ?: ""),
                 "address" to (prefs.getString("address", "") ?: ""),
-                "admin_password" to PasswordHelper.hash(rawPass)
+                "admin_password" to PasswordHelper.ensureHashed(rawPass)
             )
-            getDatabase().getReference("school_profile").setValue(profileMap)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("school_profile").setValue(profileMap), "school_profile")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncSchoolProfile error: ${e.message}", e)
+        }
     }
 
     fun syncLateFeeRules(rules: List<LateFeeRule>) {
         try {
             val map = rules.associateBy { it.id.toString() }
-            getDatabase().getReference("late_fee_rules").setValue(map)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("late_fee_rules").setValue(map), "late_fee_rules")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncLateFeeRules error: ${e.message}", e)
+        }
     }
 
     fun syncStudent(student: Student) {
         if (student.id <= 0L) return
         try {
-            getDatabase().getReference("students").child(student.id.toString()).setValue(student)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("students").child(student.id.toString()).setValue(student), "student:${student.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncStudent error: ${e.message}", e)
+        }
     }
 
     fun syncPayment(payment: FeePayment) {
         if (payment.id <= 0L) return
         try {
-            getDatabase().getReference("fee_payments").child(payment.id.toString()).setValue(payment)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("fee_payments").child(payment.id.toString()).setValue(payment), "payment:${payment.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncPayment error: ${e.message}", e)
+        }
     }
 
     fun syncClass(cls: SchoolClass) {
         if (cls.id <= 0L) return
         try {
-            getDatabase().getReference("classes").child(cls.id.toString()).setValue(cls)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("classes").child(cls.id.toString()).setValue(cls), "class:${cls.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncClass error: ${e.message}", e)
+        }
     }
 
     fun syncTeacher(teacher: Teacher) {
         if (teacher.id <= 0L) return
         try {
-            getDatabase().getReference("teachers").child(teacher.id.toString()).setValue(teacher)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("teachers").child(teacher.id.toString()).setValue(teacher), "teacher:${teacher.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncTeacher error: ${e.message}", e)
+        }
     }
 
     fun deleteTeacher(teacherId: Long) {
         if (teacherId <= 0L) return
         try {
-            getDatabase().getReference("teachers").child(teacherId.toString()).removeValue()
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("teachers").child(teacherId.toString()).removeValue(), "del_teacher:$teacherId")
+        } catch (e: Exception) {
+            Log.e(TAG, "deleteTeacher error: ${e.message}", e)
+        }
     }
 
     fun deleteClass(classId: Long) {
         if (classId <= 0L) return
         try {
-            getDatabase().getReference("classes").child(classId.toString()).removeValue()
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("classes").child(classId.toString()).removeValue(), "del_class:$classId")
+        } catch (e: Exception) {
+            Log.e(TAG, "deleteClass error: ${e.message}", e)
+        }
     }
 
     fun syncExam(exam: ExamDefinition) {
         if (exam.id <= 0L) return
         try {
-            getDatabase().getReference("exams").child(exam.id.toString()).setValue(exam)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("exams").child(exam.id.toString()).setValue(exam), "exam:${exam.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncExam error: ${e.message}", e)
+        }
     }
 
     fun deleteExam(examId: Long) {
         if (examId <= 0L) return
         try {
-            getDatabase().getReference("exams").child(examId.toString()).removeValue()
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("exams").child(examId.toString()).removeValue(), "del_exam:$examId")
+        } catch (e: Exception) {
+            Log.e(TAG, "deleteExam error: ${e.message}", e)
+        }
     }
 
     fun syncExamSubject(subject: ExamSubject) {
         if (subject.id <= 0L) return
         try {
-            getDatabase().getReference("exam_subjects").child(subject.id.toString()).setValue(subject)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("exam_subjects").child(subject.id.toString()).setValue(subject), "subject:${subject.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncExamSubject error: ${e.message}", e)
+        }
     }
 
     fun deleteExamSubjectsForExam(subjectIds: List<Long>) {
         try {
             val ref = getDatabase().getReference("exam_subjects")
             subjectIds.filter { it > 0L }.forEach { id ->
-                ref.child(id.toString()).removeValue()
+                attachWriteLog(ref.child(id.toString()).removeValue(), "del_subject:$id")
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.e(TAG, "deleteExamSubjectsForExam error: ${e.message}", e)
+        }
     }
 
     fun syncExamResult(result: ExamResult) {
         if (result.id <= 0L) return
         try {
-            getDatabase().getReference("exam_results").child(result.id.toString()).setValue(result)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("exam_results").child(result.id.toString()).setValue(result), "result:${result.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncExamResult error: ${e.message}", e)
+        }
     }
 
     fun syncStudentExamSummary(summary: StudentExamSummary) {
         if (summary.id <= 0L) return
         try {
-            getDatabase().getReference("student_exam_summaries").child(summary.id.toString()).setValue(summary)
-        } catch (_: Exception) {}
+            attachWriteLog(getDatabase().getReference("student_exam_summaries").child(summary.id.toString()).setValue(summary), "summary:${summary.id}")
+        } catch (e: Exception) {
+            Log.e(TAG, "syncStudentExamSummary error: ${e.message}", e)
+        }
     }
 }

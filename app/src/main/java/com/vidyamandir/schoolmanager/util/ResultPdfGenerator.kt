@@ -878,7 +878,9 @@ class ResultPdfGenerator(private val context: Context) {
         var grandFull = 0
         var grandPass = 0
         var grandObt = 0
-        var allSubjectsPassed = true
+        var allEnteredPassed = true
+        var enteredSubjectsCount = 0
+        var missingSubjectsCount = 0
 
         for (key in orderedKeys) {
             val cfg = subjectMap[key]
@@ -893,20 +895,25 @@ class ResultPdfGenerator(private val context: Context) {
             val hasT3W = cfg?.hasTerm3Written ?: true
             val hasT3O = cfg?.hasTerm3Oral ?: ((res?.term3OralMarks ?: 0) > 0)
 
-            val t1 = if (hasT1) (res?.term1Marks ?: 0) else 0
-            val t2 = if (hasT2) (res?.term2Marks ?: 0) else 0
+            val isMissing = (res == null)
+            val t1 = if (!hasT1 || res == null) 0 else res.term1Marks
+            val t2 = if (!hasT2 || res == null) 0 else res.term2Marks
             val t3w = if (!hasT3W || res == null) 0 else if (res.term3WrittenMarks > 0) res.term3WrittenMarks else res.writtenMarks
             val t3o = if (!hasT3O || res == null) 0 else if (res.term3OralMarks > 0) res.term3OralMarks else res.oralMarks
             val t3Tot = t3w + t3o
             val rowTot = t1 + t2 + t3Tot
-            val rowHigh = maxOf(highestBySubject[key] ?: 0, rowTot)
-            val rowGrade = GradeCalculator.calculate(rowTot, fullM).grade
+            val rowHigh = highestBySubject[key] ?: if (isMissing) 0 else rowTot
+            val rowGrade = if (isMissing) "—" else GradeCalculator.calculate(rowTot, fullM).grade
 
-            if (rowTot < passM) allSubjectsPassed = false
-
-            grandFull += fullM
-            grandPass += passM
-            grandObt += rowTot
+            if (isMissing) {
+                missingSubjectsCount++
+            } else {
+                enteredSubjectsCount++
+                if (rowTot < passM) allEnteredPassed = false
+                grandFull += fullM
+                grandPass += passM
+                grandObt += rowTot
+            }
 
             val cy = curY + rowH / 2f + 4f
 
@@ -937,6 +944,10 @@ class ResultPdfGenerator(private val context: Context) {
                 if (!enabled) {
                     val midY = curY + rowH / 2f
                     canvas.drawLine(x1 + 9f, midY, x2 - 9f, midY, redDashLinePaint)
+                } else if (isMissing) {
+                    markBoldPaint.color = Color.parseColor("#94A3B8")
+                    markBoldPaint.textSize = 9.8f
+                    canvas.drawText("—", cx, cy, markBoldPaint)
                 } else {
                     if (!subLabel.isNullOrBlank()) {
                         textPaint.color = navyText
@@ -960,25 +971,30 @@ class ResultPdfGenerator(private val context: Context) {
             drawCellOrDash(hasT3W, t3w, xT3W, xT3O, if (isDrillRow) "Drill" else null)
             drawCellOrDash(hasT3O, t3o, xT3O, xT3Tot, if (isDrillRow) "W.E." else null)
 
-            // 3rd Term Total (BOLD)
-            markBoldPaint.color = inkText
-            markBoldPaint.textSize = 9.8f
-            canvas.drawText(t3Tot.toString(), (xT3Tot + xTotal) / 2f, cy, markBoldPaint)
+            if (isMissing) {
+                markBoldPaint.color = Color.parseColor("#94A3B8")
+                markBoldPaint.textSize = 9.8f
+                canvas.drawText("—", (xT3Tot + xTotal) / 2f, cy, markBoldPaint)
+                canvas.drawText("—", (xTotal + xHigh) / 2f, cy, markBoldPaint)
+                canvas.drawText(if (rowHigh > 0) rowHigh.toString() else "—", (xHigh + xGrade) / 2f, cy, markBoldPaint)
+                canvas.drawText("—", (xGrade + xEnd) / 2f, cy, markBoldPaint)
+            } else {
+                markBoldPaint.color = inkText
+                markBoldPaint.textSize = 9.8f
+                canvas.drawText(t3Tot.toString(), (xT3Tot + xTotal) / 2f, cy, markBoldPaint)
 
-            // Subject Total (BOLD)
-            markBoldPaint.color = navyText
-            markBoldPaint.textSize = 10f
-            canvas.drawText(rowTot.toString(), (xTotal + xHigh) / 2f, cy, markBoldPaint)
+                markBoldPaint.color = navyText
+                markBoldPaint.textSize = 10f
+                canvas.drawText(rowTot.toString(), (xTotal + xHigh) / 2f, cy, markBoldPaint)
 
-            // Highest Marks (BOLD)
-            markBoldPaint.color = inkText
-            markBoldPaint.textSize = 9.8f
-            canvas.drawText(rowHigh.toString(), (xHigh + xGrade) / 2f, cy, markBoldPaint)
+                markBoldPaint.color = inkText
+                markBoldPaint.textSize = 9.8f
+                canvas.drawText(maxOf(rowHigh, rowTot).toString(), (xHigh + xGrade) / 2f, cy, markBoldPaint)
 
-            // Grade (BOLD)
-            markBoldPaint.color = navyText
-            markBoldPaint.textSize = 10f
-            canvas.drawText(rowGrade, (xGrade + xEnd) / 2f, cy, markBoldPaint)
+                markBoldPaint.color = navyText
+                markBoldPaint.textSize = 10f
+                canvas.drawText(rowGrade, (xGrade + xEnd) / 2f, cy, markBoldPaint)
+            }
 
             canvas.drawLine(xSub, curY + rowH, xEnd, curY + rowH, linePaint)
             curY += rowH
@@ -986,7 +1002,28 @@ class ResultPdfGenerator(private val context: Context) {
 
         // ==================== TOTAL ROW (RED LINES FOR 3 TERMS, HIGHEST & GRADE) ====================
         val overallRes = GradeCalculator.calculate(grandObt, grandFull)
-        val isPassed = allSubjectsPassed && grandObt >= grandPass
+        val amberWarn = Color.parseColor("#B45309")
+        val isFullyPassed = enteredSubjectsCount > 0 && missingSubjectsCount == 0 && allEnteredPassed && grandObt >= grandPass
+        val resultLabel: String
+        val resultColor: Int
+        when {
+            enteredSubjectsCount == 0 -> {
+                resultLabel = "PENDING"
+                resultColor = amberWarn
+            }
+            !allEnteredPassed || grandObt < grandPass -> {
+                resultLabel = "FAILED"
+                resultColor = borderRed
+            }
+            missingSubjectsCount > 0 -> {
+                resultLabel = "INCOMPLETE"
+                resultColor = amberWarn
+            }
+            else -> {
+                resultLabel = "PASSED"
+                resultColor = passGreen
+            }
+        }
         val totY = bodyBottom + totalRowH / 2f + 4f
         val totMidY = bodyBottom + totalRowH / 2f
 
@@ -1026,10 +1063,13 @@ class ResultPdfGenerator(private val context: Context) {
         val boxGap = 10f
         val boxW = (xEnd - xSub - boxGap * 2f) / 3f
 
+        val pctLabel = if (grandFull > 0) GradeCalculator.formatPercentage(overallRes.percentage) else "—"
+        val gradeLabel = if (grandFull > 0) "${overallRes.grade} (${overallRes.remark.substringBefore("/")})" else "—"
+
         val summaryBoxes = listOf(
-            Triple("RESULT", if (isPassed) "PASSED" else "FAILED", if (isPassed) passGreen else borderRed),
-            Triple("PERCENTAGE", GradeCalculator.formatPercentage(overallRes.percentage), navyText),
-            Triple("OVERALL GRADE", "${overallRes.grade} (${overallRes.remark.substringBefore("/")})", maroon)
+            Triple("RESULT", resultLabel, resultColor),
+            Triple("PERCENTAGE", pctLabel, navyText),
+            Triple("OVERALL GRADE", gradeLabel, maroon)
         )
 
         val boxBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1067,7 +1107,8 @@ class ResultPdfGenerator(private val context: Context) {
         val progressVal = summary?.progress?.ifBlank { overallRes.remark } ?: overallRes.remark
         val attendanceVal = summary?.attendance?.ifBlank { "Regular" } ?: "Regular"
         val characterVal = summary?.character?.ifBlank { "Good" } ?: "Good"
-        val positionVal = summary?.positionInClass?.ifBlank { computedPosition } ?: computedPosition
+        val autoPos = if (isFullyPassed) computedPosition else ""
+        val positionVal = summary?.positionInClass?.ifBlank { autoPos } ?: autoPos
         val remarksVal = summary?.remarks.orEmpty()
 
         val evalLeft = xSub

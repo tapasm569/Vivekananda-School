@@ -171,14 +171,13 @@ class AddStudentActivity : AppCompatActivity() {
             val duplicateRoll = existingStudents.any {
                 it.className.equals(matchedUnit.className, ignoreCase = true) &&
                     it.section.equals(matchedUnit.section, ignoreCase = true) &&
-                    it.admissionYear == selectedAdmissionYear &&
                     it.rollNo == rollNo
             }
             if (duplicateRoll) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(
                         this@AddStudentActivity,
-                        "Roll No. $rollNo already exists in ${matchedUnit.displayText} (Session $selectedAdmissionYear)",
+                        "Roll No. $rollNo is already assigned to an active student in ${matchedUnit.displayText}",
                         Toast.LENGTH_LONG
                     ).show()
                 }

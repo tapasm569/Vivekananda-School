@@ -93,6 +93,19 @@ class LoginActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
+                // On a fresh install / cleared data, ALWAYS pull cloud credentials first
+                if (!FirebaseSyncManager.isCloudProfileSynced(this@LoginActivity)) {
+                    val synced = FirebaseSyncManager.refreshAuthData(this@LoginActivity)
+                    if (!synced) {
+                        Toast.makeText(
+                            this@LoginActivity,
+                            "Internet connection required on first login to verify school password.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@launch
+                    }
+                }
+
                 if (checkAdminPassword(inputPassword)) {
                     completeAdminLogin()
                     return@launch
