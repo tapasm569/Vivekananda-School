@@ -228,15 +228,54 @@ class ClassManagementActivity : AppCompatActivity() {
             }
             if (studentsInClass.isEmpty()) return@launch
 
+            val monthNames = arrayOf(
+                "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"
+            )
+            val cal = java.util.Calendar.getInstance()
+            val curYear = cal.get(java.util.Calendar.YEAR)
+            val curMonth = cal.get(java.util.Calendar.MONTH) + 1
+
+            val periodChoices = mutableListOf<Pair<Int, Int>>()
+            val periodLabels = mutableListOf<String>()
+            for (y in curYear..(curYear + 1)) {
+                for (m in 1..12) {
+                    periodChoices.add(y to m)
+                    periodLabels.add("${monthNames[m - 1]} $y")
+                }
+            }
+            val defaultIdx = periodChoices.indexOfFirst { it.first == curYear && it.second == curMonth }.coerceAtLeast(0)
+
+            val spinner = android.widget.Spinner(this@ClassManagementActivity).apply {
+                adapter = android.widget.ArrayAdapter(
+                    this@ClassManagementActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    periodLabels
+                )
+                setSelection(defaultIdx)
+            }
+            val container = android.widget.LinearLayout(this@ClassManagementActivity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(48, 16, 48, 8)
+                addView(android.widget.TextView(this@ClassManagementActivity).apply {
+                    text = "Effective starting month (earlier paid AND unpaid months keep the old ₹$oldFee rate):"
+                    textSize = 12.5f
+                    setPadding(0, 0, 0, 10)
+                })
+                addView(spinner)
+            }
+
             AlertDialog.Builder(this@ClassManagementActivity)
                 .setTitle("Update Existing Students' Fee?")
                 .setMessage(
-                    "Monthly fee for $className changed from ₹$oldFee to ₹$newFee.\n\n" +
-                        "Update all ${studentsInClass.size} active student(s) in $className to ₹$newFee/month?\n\n" +
-                        "(Already-paid past months will stay marked PAID with no extra due.)"
+                    "Monthly fee for $className changed from ₹$oldFee to ₹$newFee.\n" +
+                        "Apply ₹$newFee/month to all ${studentsInClass.size} active student(s) in $className?"
                 )
+                .setView(container)
                 .setNegativeButton("Class Only", null)
                 .setPositiveButton("Update All Students") { _, _ ->
+                    val (effYear, effMonth) = periodChoices.getOrNull(spinner.selectedItemPosition)
+                        ?: (curYear to curMonth)
                     lifecycleScope.launch {
                         withContext(Dispatchers.IO) {
                             val dao = db.schoolDao()
@@ -249,14 +288,19 @@ class ClassManagementActivity : AppCompatActivity() {
                                         FirebaseSyncManager.syncPayment(locked)
                                     }
                                 }
-                                val updatedSt = st.copy(monthlyFee = newFee, updatedAt = System.currentTimeMillis())
+                                val nextHistory = FeeCalculator.appendFeeChange(st, newFee, effYear, effMonth)
+                                val updatedSt = st.copy(
+                                    monthlyFee = newFee,
+                                    feeHistory = nextHistory,
+                                    updatedAt = System.currentTimeMillis()
+                                )
                                 dao.updateStudent(updatedSt)
                                 FirebaseSyncManager.syncStudent(updatedSt)
                             }
                         }
                         Toast.makeText(
                             this@ClassManagementActivity,
-                            "Updated ${studentsInClass.size} student(s) in $className to ₹$newFee/month!",
+                            "Updated ${studentsInClass.size} student(s) to ₹$newFee/month from ${monthNames[effMonth - 1]} $effYear!",
                             Toast.LENGTH_LONG
                         ).show()
                     }

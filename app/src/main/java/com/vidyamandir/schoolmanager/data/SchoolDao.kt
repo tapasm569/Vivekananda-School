@@ -205,6 +205,9 @@ interface SchoolDao {
     @Query("DELETE FROM exam_subjects WHERE examId = :examId")
     suspend fun deleteExamSubjects(examId: Long)
 
+    @Query("DELETE FROM exam_subjects WHERE id = :id")
+    suspend fun deleteExamSubjectById(id: Long)
+
     @Query("""
         SELECT COUNT(*) FROM exam_results
         WHERE examName = :examName

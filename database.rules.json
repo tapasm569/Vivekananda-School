@@ -82,7 +82,7 @@
 
     "student_exam_summaries": {
       ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
-      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('APPROVE_MARKSHEET').val() == true)"
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('APPROVE_MARKSHEET').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('PUBLISH_RESULT').val() == true)"
     },
 
     "deleted_ids": {
@@ -92,6 +92,9 @@
         ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('CLASSES').val() == true)"
       },
       "exams": {
+        ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('SET_EXAMS').val() == true)"
+      },
+      "exam_subjects": {
         ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('SET_EXAMS').val() == true)"
       }
     }

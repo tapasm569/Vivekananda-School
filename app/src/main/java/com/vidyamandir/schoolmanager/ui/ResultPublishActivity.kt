@@ -146,17 +146,6 @@ class ResultPublishActivity : AppCompatActivity() {
             binding.toolbar.title = "Submit 3-Term Marks"
             binding.btnSaveMarks.text = "Submit"
             binding.btnSaveAndNext.text = "Submit & Next"
-            binding.btnToggleRemarks.text = "▾ Progress, Attendance & Remarks (Admin / Approver Only)"
-            listOf(
-                binding.etProgress,
-                binding.etAttendance,
-                binding.etCharacter,
-                binding.etPosition,
-                binding.etRemarks
-            ).forEach {
-                it.isEnabled = false
-                it.isFocusable = false
-            }
         }
 
         adapter = PublishMarkAdapter(subjectRows, { activeTermMode }) {
@@ -434,11 +423,10 @@ class ResultPublishActivity : AppCompatActivity() {
         binding.btnToggleRemarks.setOnClickListener {
             val show = binding.llRemarksBody.visibility != View.VISIBLE
             binding.llRemarksBody.visibility = if (show) View.VISIBLE else View.GONE
-            val suffix = if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) "" else " (Admin Only)"
             binding.btnToggleRemarks.text = if (show) {
-                "▴ Hide Progress, Attendance, Character & Remarks$suffix"
+                "▴ Hide Progress, Attendance, Character & Remarks"
             } else {
-                "▾ Progress, Attendance, Character & Remarks$suffix"
+                "▾ Progress, Attendance, Character & Remarks"
             }
         }
 
@@ -524,12 +512,19 @@ class ResultPublishActivity : AppCompatActivity() {
                 var savedSummaryForSync: StudentExamSummary? = null
                 var recoveredSubjectsForSync: List<ExamSubject> = emptyList()
                 var pendingSubmittedCount = 0
+                var summaryChanged = false
 
                 db.withTransaction {
                     val dao = db.schoolDao()
 
                     if (dao.getSubjectsForExam(exam.id).isEmpty() && subjectsSnapshot.isNotEmpty()) {
-                        val toSave = subjectsSnapshot.map { it.copy(id = IdGenerator.nextId(this@ResultPublishActivity), examId = exam.id) }
+                        val toSave = subjectsSnapshot.map {
+                            it.copy(
+                                id = IdGenerator.nextId(this@ResultPublishActivity),
+                                examId = exam.id,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        }
                         val ids = dao.insertExamSubjects(toSave)
                         recoveredSubjectsForSync = toSave.mapIndexed { idx, sub ->
                             sub.copy(id = ids.getOrNull(idx) ?: sub.id)
@@ -613,8 +608,25 @@ class ResultPublishActivity : AppCompatActivity() {
                         savedResultsForSync.add(result.copy(id = savedId))
                     }
 
-                    if (canAutoApprove) {
-                        val existingSummary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
+                    // Remarks & student summary save directly for both Admin and Teachers (no Admin approval needed)
+                    val existingSummary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
+                    val hasNonDefaultRemarks = progress.isNotBlank() ||
+                        position.isNotBlank() ||
+                        remarks.isNotBlank() ||
+                        attendance != "Regular" ||
+                        character != "Good"
+                    val isDifferent = if (existingSummary == null) {
+                        hasNonDefaultRemarks || canAutoApprove
+                    } else {
+                        existingSummary.progress != progress ||
+                            existingSummary.attendance != attendance ||
+                            existingSummary.character != character ||
+                            existingSummary.positionInClass != position ||
+                            existingSummary.remarks != remarks
+                    }
+
+                    if (isDifferent) {
+                        summaryChanged = true
                         val summaryObj = StudentExamSummary(
                             id = existingSummary?.id ?: IdGenerator.nextId(this@ResultPublishActivity),
                             studentId = student.id,
@@ -638,20 +650,24 @@ class ResultPublishActivity : AppCompatActivity() {
 
                 withContext(Dispatchers.Main) {
                     isSavingMarks = false
-                    if (!canAutoApprove && pendingSubmittedCount == 0) {
+                    if (!canAutoApprove && pendingSubmittedCount == 0 && !summaryChanged) {
                         setActionButtonsEnabled(true)
                         Toast.makeText(
                             this@ResultPublishActivity,
-                            "No new or changed marks to submit for approval.",
+                            "No new or changed marks or remarks to save.",
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
                         if (!canAutoApprove) {
-                            Toast.makeText(
-                                this@ResultPublishActivity,
-                                "Submitted $pendingSubmittedCount subject(s) for Admin approval!",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            val toastText = when {
+                                pendingSubmittedCount > 0 && summaryChanged ->
+                                    "Submitted $pendingSubmittedCount subject(s) for approval & saved remarks!"
+                                pendingSubmittedCount > 0 ->
+                                    "Submitted $pendingSubmittedCount subject(s) for Admin approval!"
+                                else ->
+                                    "Remarks & student summary saved!"
+                            }
+                            Toast.makeText(this@ResultPublishActivity, toastText, Toast.LENGTH_SHORT).show()
                         }
                         if (!keepDisabledOnComplete) setActionButtonsEnabled(true)
                         onComplete()

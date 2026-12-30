@@ -338,6 +338,17 @@ class StudentProfileActivity : AppCompatActivity() {
         val selectedUnit = classUnitPairs.getOrNull(classUnitSpinner.selectedItemPosition)
             ?: Pair(old.className, old.section)
 
+        val nowCal = java.util.Calendar.getInstance()
+        val curYear = nowCal.get(java.util.Calendar.YEAR)
+        val curMonth = nowCal.get(java.util.Calendar.MONTH) + 1
+        val effYear = if (year > curYear) year else curYear
+        val effMonth = if (year > curYear) month else curMonth
+        val newFeeHistory = if (kotlin.math.abs(fee - old.monthlyFee) > 0.01) {
+            FeeCalculator.appendFeeChange(old, fee, effYear, effMonth)
+        } else {
+            old.feeHistory.ifBlank { FeeCalculator.initialFeeHistory(year, month, fee) }
+        }
+
         val updated = old.copy(
             fullName = name,
             className = selectedUnit.first,
@@ -348,6 +359,7 @@ class StudentProfileActivity : AppCompatActivity() {
             parentPhone = phone,
             address = value("address"),
             monthlyFee = fee,
+            feeHistory = newFeeHistory,
             admissionYear = year,
             admissionMonth = month,
             updatedAt = System.currentTimeMillis()

@@ -152,6 +152,15 @@ object FirebaseSyncManager {
         return if (raw.isCancelled != effectiveCancelled) raw.copy(isCancelled = effectiveCancelled) else raw
     }
 
+    private fun fetchNodeSnapshot(rtdb: FirebaseDatabase, path: String, timeoutSec: Long = 15): DataSnapshot? {
+        return try {
+            Tasks.await(rtdb.getReference(path).get(), timeoutSec, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            Log.w(TAG, "Node fetch skipped/failed [$path]: ${e.message}")
+            null
+        }
+    }
+
     fun init(context: Context) {
         val appContext = context.applicationContext
         try {
@@ -261,7 +270,6 @@ object FirebaseSyncManager {
             }
         }
 
-        // Live server-side role & permission watcher for signed-in Teachers
         if (!isAdminUser && !currentUid.isNullOrBlank()) {
             val myRoleRef = db.getReference("user_roles").child(currentUid)
             val myRoleListener = object : ValueEventListener {
@@ -339,7 +347,8 @@ object FirebaseSyncManager {
                 val delClasses = snapshot.child("classes").children.mapNotNull { it.key?.toLongOrNull() }
                 val delTeachers = snapshot.child("teachers").children.mapNotNull { it.key?.toLongOrNull() }
                 val delExams = snapshot.child("exams").children.mapNotNull { it.key?.toLongOrNull() }
-                if (delClasses.isEmpty() && delTeachers.isEmpty() && delExams.isEmpty()) return
+                val delSubjects = snapshot.child("exam_subjects").children.mapNotNull { it.key?.toLongOrNull() }
+                if (delClasses.isEmpty() && delTeachers.isEmpty() && delExams.isEmpty() && delSubjects.isEmpty()) return
 
                 scope.launch {
                     if (listenersPaused) return@launch
@@ -349,6 +358,11 @@ object FirebaseSyncManager {
                             delClasses.forEach { dao.deleteClassById(it) }
                             delTeachers.forEach { dao.deleteTeacherById(it) }
                             delExams.forEach { dao.deleteExamById(it) }
+                            if (delSubjects.isNotEmpty()) {
+                                val delSet = delSubjects.toSet()
+                                cachedExamSubjects = cachedExamSubjects.filter { it.id !in delSet }
+                                delSubjects.forEach { dao.deleteExamSubjectById(it) }
+                            }
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Tombstone sync error: ${e.message}")
@@ -522,7 +536,8 @@ object FirebaseSyncManager {
         if (toApply.isNotEmpty()) dao.insertStudentExamSummaries(toApply)
     }
 
-    private fun extractCloudTimestamps(parent: DataSnapshot): Map<Long, Long> {
+    private fun extractCloudTimestamps(parent: DataSnapshot?): Map<Long, Long> {
+        if (parent == null) return emptyMap()
         val map = mutableMapOf<Long, Long>()
         parent.children.forEach { child ->
             val id = child.key?.toLongOrNull() ?: return@forEach
@@ -547,23 +562,41 @@ object FirebaseSyncManager {
                 }
 
                 val appContext = context.applicationContext
+                if (!isNetworkAvailable(appContext)) {
+                    withContext(Dispatchers.Main) {
+                        onComplete?.invoke(false, "No internet connection available.")
+                    }
+                    return@launch
+                }
+
                 val db = AppDatabase.getDatabase(appContext, scope)
                 val dao = db.schoolDao()
                 val rtdb = getDatabase()
+                val isAdminUser = RoleGuard.isAdmin(appContext)
 
-                val cloudSnap = Tasks.await(rtdb.reference.get(), 20, TimeUnit.SECONDS)
+                val classesSnap = Tasks.await(rtdb.getReference("classes").get(), 15, TimeUnit.SECONDS)
+                val teachersSnap = if (isAdminUser) fetchNodeSnapshot(rtdb, "teachers") else null
+                val studentsSnap = Tasks.await(rtdb.getReference("students").get(), 15, TimeUnit.SECONDS)
+                val examsSnap = Tasks.await(rtdb.getReference("exams").get(), 15, TimeUnit.SECONDS)
+                val subjectsSnap = Tasks.await(rtdb.getReference("exam_subjects").get(), 15, TimeUnit.SECONDS)
+                val subCompSnap = fetchNodeSnapshot(rtdb, "exam_subject_components")
+                val resultsSnap = Tasks.await(rtdb.getReference("exam_results").get(), 15, TimeUnit.SECONDS)
+                val resCompSnap = fetchNodeSnapshot(rtdb, "exam_result_components")
+                val summariesSnap = Tasks.await(rtdb.getReference("student_exam_summaries").get(), 15, TimeUnit.SECONDS)
+                val paymentsSnap = fetchNodeSnapshot(rtdb, "fee_payments")
+                val rulesSnap = fetchNodeSnapshot(rtdb, "late_fee_rules")
 
-                val cloudClassTs = extractCloudTimestamps(cloudSnap.child("classes"))
-                val cloudTeacherTs = extractCloudTimestamps(cloudSnap.child("teachers"))
-                val cloudStudentTs = extractCloudTimestamps(cloudSnap.child("students"))
-                val cloudExamTs = extractCloudTimestamps(cloudSnap.child("exams"))
-                val cloudSubjectTs = extractCloudTimestamps(cloudSnap.child("exam_subjects"))
-                val cloudResultTs = extractCloudTimestamps(cloudSnap.child("exam_results"))
-                val cloudSummaryTs = extractCloudTimestamps(cloudSnap.child("student_exam_summaries"))
-                val cloudPaymentTs = extractCloudTimestamps(cloudSnap.child("fee_payments"))
+                val cloudClassTs = extractCloudTimestamps(classesSnap)
+                val cloudTeacherTs = extractCloudTimestamps(teachersSnap)
+                val cloudStudentTs = extractCloudTimestamps(studentsSnap)
+                val cloudExamTs = extractCloudTimestamps(examsSnap)
+                val cloudSubjectTs = extractCloudTimestamps(subjectsSnap)
+                val cloudResultTs = extractCloudTimestamps(resultsSnap)
+                val cloudSummaryTs = extractCloudTimestamps(summariesSnap)
+                val cloudPaymentTs = extractCloudTimestamps(paymentsSnap)
 
                 val classes = dao.getAllClassesList()
-                val teachers = dao.getAllTeachersList()
+                val teachers = if (isAdminUser) dao.getAllTeachersList() else emptyList()
                 val students = dao.getAllStudents()
                 val exams = dao.getAllExamsList()
                 val subjects = dao.getAllExamSubjects()
@@ -582,10 +615,12 @@ object FirebaseSyncManager {
                         updates["classes/${it.id}"] = it
                     } else skippedStale++
                 }
-                teachers.filter { it.id > 0L }.forEach {
-                    if (SyncConflictResolver.shouldUploadLocal(it.updatedAt, cloudTeacherTs[it.id])) {
-                        updates["teachers/${it.id}"] = it
-                    } else skippedStale++
+                if (isAdminUser) {
+                    teachers.filter { it.id > 0L }.forEach {
+                        if (SyncConflictResolver.shouldUploadLocal(it.updatedAt, cloudTeacherTs[it.id])) {
+                            updates["teachers/${it.id}"] = it
+                        } else skippedStale++
+                    }
                 }
                 students.filter { it.id > 0L }.forEach {
                     if (SyncConflictResolver.shouldUploadLocal(it.updatedAt, cloudStudentTs[it.id])) {
@@ -603,7 +638,7 @@ object FirebaseSyncManager {
                     } else skippedStale++
                 }
                 subjectComponents.filter { it.id > 0L }.forEach {
-                    if (!cloudSnap.child("exam_subject_components").hasChild(it.id.toString())) {
+                    if (subCompSnap == null || !subCompSnap.hasChild(it.id.toString())) {
                         updates["exam_subject_components/${it.id}"] = it
                     }
                 }
@@ -613,7 +648,7 @@ object FirebaseSyncManager {
                     } else skippedStale++
                 }
                 resultComponents.filter { it.id > 0L }.forEach {
-                    if (!cloudSnap.child("exam_result_components").hasChild(it.id.toString())) {
+                    if (resCompSnap == null || !resCompSnap.hasChild(it.id.toString())) {
                         updates["exam_result_components/${it.id}"] = it
                     }
                 }
@@ -622,12 +657,14 @@ object FirebaseSyncManager {
                         updates["student_exam_summaries/${it.id}"] = it
                     } else skippedStale++
                 }
-                payments.filter { it.id > 0L }.forEach {
-                    if (SyncConflictResolver.shouldUploadLocal(it.updatedAt, cloudPaymentTs[it.id])) {
-                        updates["fee_payments/${it.id}"] = it
-                    } else skippedStale++
+                if (paymentsSnap != null) {
+                    payments.filter { it.id > 0L }.forEach {
+                        if (SyncConflictResolver.shouldUploadLocal(it.updatedAt, cloudPaymentTs[it.id])) {
+                            updates["fee_payments/${it.id}"] = it
+                        } else skippedStale++
+                    }
                 }
-                if (rules.isNotEmpty() && !cloudSnap.child("late_fee_rules").exists()) {
+                if (isAdminUser && rules.isNotEmpty() && (rulesSnap == null || !rulesSnap.exists())) {
                     updates["late_fee_rules"] = rules.associateBy { it.id.toString() }
                 }
 
@@ -716,130 +753,161 @@ object FirebaseSyncManager {
         scope: CoroutineScope,
         onComplete: ((Boolean, String) -> Unit)? = null
     ) {
-        if (!FirebaseAuthManager.hasVerifiedCloudSession()) {
-            onComplete?.invoke(false, "Sign in with your verified account first.")
-            return
-        }
-        val rtdb = getDatabase()
-        rtdb.reference.addListenerForSingleValueEvent(object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                scope.launch(Dispatchers.IO) {
-                    try {
-                        val appContext = context.applicationContext
-                        syncMutex.withLock {
-                            val db = AppDatabase.getDatabase(appContext, scope)
-                            val dao = db.schoolDao()
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (!FirebaseAuthManager.hasVerifiedCloudSession()) {
+                    withContext(Dispatchers.Main) {
+                        onComplete?.invoke(false, "Sign in with your verified account first.")
+                    }
+                    return@launch
+                }
 
-                            val localClasses = dao.getAllClassesList().associateBy { it.id }
-                            snapshot.child("classes").children
-                                .mapNotNull { it.getValue(SchoolClass::class.java) }
-                                .forEach { item ->
-                                    if (SyncConflictResolver.shouldAcceptCloud(localClasses[item.id]?.updatedAt, item.updatedAt)) {
-                                        dao.insertClass(item)
-                                    }
-                                }
+                val appContext = context.applicationContext
+                if (!isNetworkAvailable(appContext)) {
+                    withContext(Dispatchers.Main) {
+                        onComplete?.invoke(false, "No internet connection available.")
+                    }
+                    return@launch
+                }
 
-                            if (RoleGuard.isAdmin(appContext)) {
-                                val localTeachers = dao.getAllTeachersList().associateBy { it.id }
-                                snapshot.child("teachers").children
-                                    .mapNotNull { it.getValue(Teacher::class.java) }
-                                    .forEach { item ->
-                                        if (SyncConflictResolver.shouldAcceptCloud(localTeachers[item.id]?.updatedAt, item.updatedAt)) {
-                                            dao.insertTeacher(item)
-                                        }
-                                    }
-                            }
+                val rtdb = getDatabase()
+                val isAdminUser = RoleGuard.isAdmin(appContext)
+                val canReadPayments = isAdminUser || RoleGuard.hasAnyPermission(
+                    appContext,
+                    RoleGuard.PERM_COLLECT_FEE,
+                    RoleGuard.PERM_DUES_PAID,
+                    RoleGuard.PERM_TRACK_PAYMENT,
+                    RoleGuard.PERM_STUDENTS
+                )
 
-                            val localStudents = dao.getAllStudents().associateBy { it.id }
-                            snapshot.child("students").children
-                                .mapNotNull(::parseStudentSnapshot)
-                                .forEach { item ->
-                                    if (SyncConflictResolver.shouldAcceptCloud(localStudents[item.id]?.updatedAt, item.updatedAt)) {
-                                        dao.insertStudent(item)
-                                    }
-                                }
+                val classesSnap = Tasks.await(rtdb.getReference("classes").get(), 15, TimeUnit.SECONDS)
+                val teachersSnap = if (isAdminUser) fetchNodeSnapshot(rtdb, "teachers") else null
+                val studentsSnap = Tasks.await(rtdb.getReference("students").get(), 15, TimeUnit.SECONDS)
+                val examsSnap = Tasks.await(rtdb.getReference("exams").get(), 15, TimeUnit.SECONDS)
+                val subjectsSnap = Tasks.await(rtdb.getReference("exam_subjects").get(), 15, TimeUnit.SECONDS)
+                val subCompSnap = fetchNodeSnapshot(rtdb, "exam_subject_components")
+                val resultsSnap = Tasks.await(rtdb.getReference("exam_results").get(), 15, TimeUnit.SECONDS)
+                val resCompSnap = fetchNodeSnapshot(rtdb, "exam_result_components")
+                val summariesSnap = Tasks.await(rtdb.getReference("student_exam_summaries").get(), 15, TimeUnit.SECONDS)
+                val paymentsSnap = if (canReadPayments) fetchNodeSnapshot(rtdb, "fee_payments") else null
+                val rulesSnap = fetchNodeSnapshot(rtdb, "late_fee_rules")
+                val tombstonesSnap = fetchNodeSnapshot(rtdb, "deleted_ids")
+                val profileSnap = fetchNodeSnapshot(rtdb, "school_profile")
 
-                            val localExams = dao.getAllExamsList().associateBy { it.id }
-                            snapshot.child("exams").children
-                                .mapNotNull { it.getValue(ExamDefinition::class.java) }
-                                .forEach { item ->
-                                    if (SyncConflictResolver.shouldAcceptCloud(localExams[item.id]?.updatedAt, item.updatedAt)) {
-                                        dao.insertExam(item)
-                                    }
-                                }
+                syncMutex.withLock {
+                    val db = AppDatabase.getDatabase(appContext, scope)
+                    val dao = db.schoolDao()
 
-                            val subjects = snapshot.child("exam_subjects").children.mapNotNull { it.getValue(ExamSubject::class.java) }
-                            cachedExamSubjects = subjects
-                            mergeSubjectsWithTimestamps(dao, subjects)
-
-                            val subComponents = snapshot.child("exam_subject_components").children.mapNotNull { it.getValue(ExamSubjectComponent::class.java) }
-                            cachedExamSubjectComponents = subComponents
-                            if (subComponents.isNotEmpty()) dao.insertExamSubjectComponents(subComponents)
-
-                            val results = snapshot.child("exam_results").children.mapNotNull { it.getValue(ExamResult::class.java) }
-                            cachedExamResults = results
-                            mergeResultsWithTimestamps(dao, results)
-
-                            val resComponents = snapshot.child("exam_result_components").children.mapNotNull { it.getValue(ExamResultComponent::class.java) }
-                            cachedExamResultComponents = resComponents
-                            if (resComponents.isNotEmpty()) dao.insertExamResultComponents(resComponents)
-
-                            val summaries = snapshot.child("student_exam_summaries").children.mapNotNull { it.getValue(StudentExamSummary::class.java) }
-                            cachedSummaries = summaries
-                            mergeSummariesWithTimestamps(dao, summaries)
-
-                            val localPayments = dao.getAllPaymentsList().associateBy { it.id }
-                            snapshot.child("fee_payments").children
-                                .mapNotNull(::parsePaymentSnapshot)
-                                .forEach { item ->
-                                    if (SyncConflictResolver.shouldAcceptCloud(localPayments[item.id]?.updatedAt, item.updatedAt)) {
-                                        dao.recordPayment(item)
-                                    }
-                                }
-
-                            val rules = snapshot.child("late_fee_rules").children.mapNotNull { it.getValue(LateFeeRule::class.java) }
-                            if (rules.isNotEmpty()) dao.replaceAllLateFeeRules(rules)
-
-                            val tombstones = snapshot.child("deleted_ids")
-                            tombstones.child("classes").children.mapNotNull { it.key?.toLongOrNull() }
-                                .forEach { dao.deleteClassById(it) }
-                            tombstones.child("teachers").children.mapNotNull { it.key?.toLongOrNull() }
-                                .forEach { dao.deleteTeacherById(it) }
-                            tombstones.child("exams").children.mapNotNull { it.key?.toLongOrNull() }
-                                .forEach { dao.deleteExamById(it) }
-
-                            val profileSnap = snapshot.child("school_profile")
-                            if (profileSnap.exists()) {
-                                markCloudProfileSynced(appContext)
-                                val prefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
-                                val editor = prefs.edit()
-                                profileSnap.children.forEach { child ->
-                                    val k = child.key ?: return@forEach
-                                    val v = child.value?.toString() ?: return@forEach
-                                    editor.putString(k, v)
-                                }
-                                editor.apply()
+                    val localClasses = dao.getAllClassesList().associateBy { it.id }
+                    classesSnap.children
+                        .mapNotNull { it.getValue(SchoolClass::class.java) }
+                        .forEach { item ->
+                            if (SyncConflictResolver.shouldAcceptCloud(localClasses[item.id]?.updatedAt, item.updatedAt)) {
+                                dao.insertClass(item)
                             }
                         }
 
-                        withContext(Dispatchers.Main) {
-                            onComplete?.invoke(true, "Cloud records merged safely (newer local edits preserved)!")
+                    if (isAdminUser && teachersSnap != null) {
+                        val localTeachers = dao.getAllTeachersList().associateBy { it.id }
+                        teachersSnap.children
+                            .mapNotNull { it.getValue(Teacher::class.java) }
+                            .forEach { item ->
+                                if (SyncConflictResolver.shouldAcceptCloud(localTeachers[item.id]?.updatedAt, item.updatedAt)) {
+                                    dao.insertTeacher(item)
+                                }
+                            }
+                    }
+
+                    val localStudents = dao.getAllStudents().associateBy { it.id }
+                    studentsSnap.children
+                        .mapNotNull(::parseStudentSnapshot)
+                        .forEach { item ->
+                            if (SyncConflictResolver.shouldAcceptCloud(localStudents[item.id]?.updatedAt, item.updatedAt)) {
+                                dao.insertStudent(item)
+                            }
                         }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Pull error: ${e.message}", e)
-                        withContext(Dispatchers.Main) {
-                            onComplete?.invoke(false, "Failed to pull records: ${e.message}")
+
+                    val localExams = dao.getAllExamsList().associateBy { it.id }
+                    examsSnap.children
+                        .mapNotNull { it.getValue(ExamDefinition::class.java) }
+                        .forEach { item ->
+                            if (SyncConflictResolver.shouldAcceptCloud(localExams[item.id]?.updatedAt, item.updatedAt)) {
+                                dao.insertExam(item)
+                            }
+                        }
+
+                    val subjects = subjectsSnap.children.mapNotNull { it.getValue(ExamSubject::class.java) }
+                    cachedExamSubjects = subjects
+                    mergeSubjectsWithTimestamps(dao, subjects)
+
+                    val subComponents = subCompSnap?.children?.mapNotNull { it.getValue(ExamSubjectComponent::class.java) }.orEmpty()
+                    cachedExamSubjectComponents = subComponents
+                    if (subComponents.isNotEmpty()) dao.insertExamSubjectComponents(subComponents)
+
+                    val results = resultsSnap.children.mapNotNull { it.getValue(ExamResult::class.java) }
+                    cachedExamResults = results
+                    mergeResultsWithTimestamps(dao, results)
+
+                    val resComponents = resCompSnap?.children?.mapNotNull { it.getValue(ExamResultComponent::class.java) }.orEmpty()
+                    cachedExamResultComponents = resComponents
+                    if (resComponents.isNotEmpty()) dao.insertExamResultComponents(resComponents)
+
+                    val summaries = summariesSnap.children.mapNotNull { it.getValue(StudentExamSummary::class.java) }
+                    cachedSummaries = summaries
+                    mergeSummariesWithTimestamps(dao, summaries)
+
+                    if (paymentsSnap != null) {
+                        val localPayments = dao.getAllPaymentsList().associateBy { it.id }
+                        paymentsSnap.children
+                            .mapNotNull(::parsePaymentSnapshot)
+                            .forEach { item ->
+                                if (SyncConflictResolver.shouldAcceptCloud(localPayments[item.id]?.updatedAt, item.updatedAt)) {
+                                    dao.recordPayment(item)
+                                }
+                            }
+                    }
+
+                    val rules = rulesSnap?.children?.mapNotNull { it.getValue(LateFeeRule::class.java) }.orEmpty()
+                    if (rules.isNotEmpty()) dao.replaceAllLateFeeRules(rules)
+
+                    if (tombstonesSnap != null && tombstonesSnap.exists()) {
+                        tombstonesSnap.child("classes").children.mapNotNull { it.key?.toLongOrNull() }
+                            .forEach { dao.deleteClassById(it) }
+                        tombstonesSnap.child("teachers").children.mapNotNull { it.key?.toLongOrNull() }
+                            .forEach { dao.deleteTeacherById(it) }
+                        tombstonesSnap.child("exams").children.mapNotNull { it.key?.toLongOrNull() }
+                            .forEach { dao.deleteExamById(it) }
+                        val delSubjects = tombstonesSnap.child("exam_subjects").children.mapNotNull { it.key?.toLongOrNull() }
+                        if (delSubjects.isNotEmpty()) {
+                            val delSet = delSubjects.toSet()
+                            cachedExamSubjects = cachedExamSubjects.filter { it.id !in delSet }
+                            delSubjects.forEach { dao.deleteExamSubjectById(it) }
                         }
                     }
-                }
-            }
 
-            override fun onCancelled(error: DatabaseError) {
-                scope.launch(Dispatchers.Main) {
-                    onComplete?.invoke(false, "Firebase error: ${error.message}")
+                    if (profileSnap != null && profileSnap.exists()) {
+                        markCloudProfileSynced(appContext)
+                        val prefs = appContext.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+                        val editor = prefs.edit()
+                        profileSnap.children.forEach { child ->
+                            val k = child.key ?: return@forEach
+                            val v = child.value?.toString() ?: return@forEach
+                            editor.putString(k, v)
+                        }
+                        editor.apply()
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    onComplete?.invoke(true, "Cloud records merged safely (newer local edits preserved)!")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Pull error: ${e.message}", e)
+                withContext(Dispatchers.Main) {
+                    onComplete?.invoke(false, "Failed to pull records: ${e.message}")
                 }
             }
-        })
+        }
     }
 
     fun syncSchoolProfile(context: Context) {
@@ -978,7 +1046,11 @@ object FirebaseSyncManager {
         if (subject.id <= 0L || !FirebaseAuthManager.hasVerifiedCloudSession()) return
         try {
             val stamped = if (subject.updatedAt > 0L) subject else subject.copy(updatedAt = System.currentTimeMillis())
-            attachWriteLog(getDatabase().getReference("exam_subjects").child(stamped.id.toString()).setValue(stamped), "subject:${stamped.id}")
+            val updates = mapOf<String, Any?>(
+                "exam_subjects/${stamped.id}" to stamped,
+                "deleted_ids/exam_subjects/${stamped.id}" to null
+            )
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "subject:${stamped.id}")
         } catch (e: Exception) {
             Log.e(TAG, "syncExamSubject error: ${e.message}", e)
         }
@@ -986,11 +1058,16 @@ object FirebaseSyncManager {
 
     fun deleteExamSubjectsForExam(subjectIds: List<Long>) {
         if (!FirebaseAuthManager.hasVerifiedCloudSession()) return
+        val validIds = subjectIds.filter { it > 0L }
+        if (validIds.isEmpty()) return
         try {
-            val ref = getDatabase().getReference("exam_subjects")
-            subjectIds.filter { it > 0L }.forEach { id ->
-                attachWriteLog(ref.child(id.toString()).removeValue(), "del_subject:$id")
+            val now = System.currentTimeMillis()
+            val updates = hashMapOf<String, Any?>()
+            validIds.forEach { id ->
+                updates["exam_subjects/$id"] = null
+                updates["deleted_ids/exam_subjects/$id"] = now
             }
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "del_subjects:${validIds.size}")
         } catch (e: Exception) {
             Log.e(TAG, "deleteExamSubjectsForExam error: ${e.message}", e)
         }

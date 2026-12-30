@@ -12,6 +12,7 @@ import androidx.lifecycle.lifecycleScope
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Student
 import com.vidyamandir.schoolmanager.databinding.ActivityAddStudentBinding
+import com.vidyamandir.schoolmanager.domain.FeeCalculator
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.IdGenerator
 import com.vidyamandir.schoolmanager.util.ImageHelper
@@ -208,6 +209,7 @@ class AddStudentActivity : AppCompatActivity() {
                 admissionMonth = selectedAdmissionMonth,
                 admissionYear = selectedAdmissionYear,
                 monthlyFee = matchedUnit.fee,
+                feeHistory = FeeCalculator.initialFeeHistory(selectedAdmissionYear, selectedAdmissionMonth, matchedUnit.fee),
                 updatedAt = System.currentTimeMillis()
             )
 

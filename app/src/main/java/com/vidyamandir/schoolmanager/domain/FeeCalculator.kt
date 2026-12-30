@@ -4,6 +4,7 @@ import com.vidyamandir.schoolmanager.data.FeePayment
 import com.vidyamandir.schoolmanager.data.LateFeeRule
 import com.vidyamandir.schoolmanager.data.Student
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
@@ -74,6 +75,60 @@ object FeeCalculator {
         return if (m in 1..12) "%04d-%02d".format(academicYear, m) else null
     }
 
+    fun parseFeeHistory(raw: String?): List<Pair<String, Double>> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val map = sortedMapOf<String, Double>()
+        raw.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .forEach { token ->
+                val parts = token.split(":")
+                val key = parts.getOrNull(0)?.trim().orEmpty()
+                val amt = parts.getOrNull(1)?.trim()?.toDoubleOrNull()
+                if (key.matches(Regex("\\d{4}-\\d{2}")) && amt != null && amt.isFinite() && amt >= 0.0) {
+                    map[key] = amt
+                }
+            }
+        return map.entries.map { it.key to it.value }
+    }
+
+    fun initialFeeHistory(admissionYear: Int, admissionMonth: Int, monthlyFee: Double): String {
+        val key = "%04d-%02d".format(admissionYear.coerceAtLeast(2020), admissionMonth.coerceIn(1, 12))
+        return "$key:${String.format(Locale.US, "%.2f", monthlyFee.coerceAtLeast(0.0))}"
+    }
+
+    fun appendFeeChange(
+        student: Student,
+        newFee: Double,
+        effectiveYear: Int,
+        effectiveMonth: Int
+    ): String {
+        val map = sortedMapOf<String, Double>()
+        val existing = parseFeeHistory(student.feeHistory)
+        if (existing.isEmpty()) {
+            val baseKey = "%04d-%02d".format(
+                student.admissionYear.coerceAtLeast(2020),
+                student.admissionMonth.coerceIn(1, 12)
+            )
+            map[baseKey] = student.monthlyFee.coerceAtLeast(0.0)
+        } else {
+            existing.forEach { (k, v) -> map[k] = v }
+        }
+        val effKey = "%04d-%02d".format(effectiveYear.coerceAtLeast(2020), effectiveMonth.coerceIn(1, 12))
+        map[effKey] = newFee.coerceAtLeast(0.0)
+        return map.entries.joinToString(",") { (k, v) ->
+            "$k:${String.format(Locale.US, "%.2f", v)}"
+        }
+    }
+
+    fun effectiveFeeForMonth(student: Student, year: Int, month: Int): Double {
+        val history = parseFeeHistory(student.feeHistory)
+        if (history.isEmpty()) return student.monthlyFee
+        val targetKey = "%04d-%02d".format(year, month)
+        val matched = history.lastOrNull { (k, _) -> k <= targetKey }
+        return matched?.second ?: history.first().second
+    }
+
     fun parsePaidPeriodKeys(payments: List<FeePayment>): Set<String> {
         val result = mutableSetOf<String>()
         payments.filter { !it.isCancelled }.forEach { payment ->
@@ -109,7 +164,6 @@ object FeeCalculator {
 
         payments.filter { !it.isCancelled }.forEach { payment ->
             if (payment.fineDetails.isNotBlank()) {
-                // Format: YYYY-MM:paid:waived,YYYY-MM:paid:waived
                 payment.fineDetails.split(",")
                     .map { it.trim() }
                     .filter { it.isNotBlank() }
@@ -124,7 +178,6 @@ object FeeCalculator {
                         }
                     }
             } else if (payment.lateFeeAmount > 0.0 || payment.waivedFineAmount > 0.0) {
-                // Backward compatibility for pre-v2.8 receipts without fineDetails
                 legacySettled.addAll(parsePaidPeriodKeys(listOf(payment)))
             }
         }
@@ -162,10 +215,6 @@ object FeeCalculator {
         return allocations
     }
 
-    /**
-     * Before raising a student's monthlyFee, lock any months already paid in full under their old fee
-     * into settledMonths on their latest active receipt so future fee raises never create false dues.
-     */
     fun lockPaidMonthsBeforeFeeRaise(student: Student, payments: List<FeePayment>): FeePayment? {
         val active = payments.filter { !it.isCancelled }
         if (active.isEmpty() || student.monthlyFee <= 0.0) return null
@@ -173,7 +222,14 @@ object FeeCalculator {
         val paidAmounts = parsePaidMonthAmounts(active, student.monthlyFee)
         val alreadySettled = parseSettledPeriodKeys(active)
         val newlySettled = paidAmounts.entries
-            .filter { (key, paid) -> key !in alreadySettled && paid >= (student.monthlyFee - 0.01) }
+            .filter { (key, paid) ->
+                if (key in alreadySettled) return@filter false
+                val parts = key.split("-")
+                val y = parts.getOrNull(0)?.toIntOrNull() ?: student.admissionYear
+                val m = parts.getOrNull(1)?.toIntOrNull() ?: student.admissionMonth
+                val monthFee = effectiveFeeForMonth(student, y, m)
+                paid >= (monthFee - 0.01)
+            }
             .map { it.key }
             .sorted()
 
@@ -252,9 +308,10 @@ object FeeCalculator {
 
             for (month in firstMonth..12) {
                 val key = "%04d-%02d".format(year, month)
+                val monthFee = effectiveFeeForMonth(student, year, month)
                 val totalPaid = paidAmounts[key] ?: 0.0
-                val isPaid = (key in settledPeriodKeys) || (totalPaid >= (student.monthlyFee - 0.01))
-                val remainingBase = if (isPaid) 0.0 else maxOf(0.0, student.monthlyFee - totalPaid)
+                val isPaid = (key in settledPeriodKeys) || (totalPaid >= (monthFee - 0.01))
+                val remainingBase = if (isPaid) 0.0 else maxOf(0.0, monthFee - totalPaid)
                 val isDue = (year < currentYear || (year == currentYear && month <= currentMonth)) && !isPaid
 
                 var lateFee = 0.0
@@ -307,7 +364,7 @@ object FeeCalculator {
                         lateFee = lateFee,
                         isDue = isDue,
                         isPaid = isPaid,
-                        fullMonthlyFee = student.monthlyFee,
+                        fullMonthlyFee = monthFee,
                         paidAmount = totalPaid
                     )
                 )

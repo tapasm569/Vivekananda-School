@@ -75,6 +75,8 @@ data class Student(
     @get:PropertyName("isActive")
     @field:PropertyName("isActive")
     val isActive: Boolean = true,
+    @ColumnInfo(defaultValue = "''")
+    val feeHistory: String = "",
     @ColumnInfo(defaultValue = "0")
     val updatedAt: Long = 0L
 ) {
