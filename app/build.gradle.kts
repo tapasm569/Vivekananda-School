@@ -13,8 +13,8 @@ android {
         applicationId = "com.vidyamandir.schoolmanager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "2.8"
+        versionCode = 20
+        versionName = "2.9"
     }
 
     signingConfigs {
@@ -68,4 +68,6 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-database")
     implementation("com.google.firebase:firebase-auth")
+
+    testImplementation("junit:junit:4.13.2")
 }

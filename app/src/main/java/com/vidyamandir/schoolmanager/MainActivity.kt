@@ -88,7 +88,66 @@ class MainActivity : AppCompatActivity() {
         updateToolbarSchoolName()
         setupToolbar()
         setupViewPagerWithBottomNav()
+        enforceAdminPasswordChangeIfDefault()
         AppUpdateChecker.checkForUpdate(this, lifecycleScope, showUpToDateToast = false)
+    }
+
+    private fun enforceAdminPasswordChangeIfDefault() {
+        if (!RoleGuard.isAdmin(this)) return
+        val prefs = profilePrefs()
+        val stored = prefs.getString("admin_password", null)
+        val isStillDefault = stored.isNullOrBlank() ||
+            PasswordHelper.matches(LoginActivity.DEFAULT_ADMIN_PASSWORD, stored)
+        if (!isStillDefault) return
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        }
+        val info = TextView(this).apply {
+            text = "You are using the default Admin password. For security, please set a new personal Admin password (at least 6 characters)."
+            textSize = 13f
+            setPadding(0, 0, 0, dp(10))
+        }
+        val pass1 = EditText(this).apply {
+            hint = "New Admin Password (min 6 chars)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val pass2 = EditText(this).apply {
+            hint = "Confirm New Admin Password"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        container.addView(info)
+        container.addView(pass1)
+        container.addView(pass2)
+
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Change Default Admin Password")
+            .setView(container)
+            .setCancelable(false)
+            .setPositiveButton("Save New Password", null)
+            .create()
+
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val p1 = pass1.text?.toString()?.trim().orEmpty()
+                val p2 = pass2.text?.toString()?.trim().orEmpty()
+                when {
+                    p1.length < 6 -> pass1.error = "Use at least 6 characters"
+                    p1 == LoginActivity.DEFAULT_ADMIN_PASSWORD -> pass1.error = "Choose a password different from default"
+                    p1 != p2 -> pass2.error = "Passwords do not match"
+                    else -> {
+                        prefs.edit().putString("admin_password", PasswordHelper.hash(p1)).apply()
+                        FirebaseSyncManager.syncSchoolProfile(this@MainActivity)
+                        Toast.makeText(this@MainActivity, "Admin password updated & synced!", Toast.LENGTH_SHORT).show()
+                        dlg.dismiss()
+                    }
+                }
+            }
+        }
+        dlg.show()
     }
 
     private fun profilePrefs() =
@@ -800,11 +859,27 @@ class MainActivity : AppCompatActivity() {
 
                             val sorted = parsed.sortedBy { it.dayFrom }
 
+                            if (sorted.first().dayFrom > 1) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "First penalty slab must start at Day 1",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@setOnClickListener
+                            }
                             for (i in 1 until sorted.size) {
                                 if (sorted[i].dayFrom <= sorted[i - 1].dayTo) {
                                     Toast.makeText(
                                         this@MainActivity,
                                         "Penalty day ranges must not overlap",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    return@setOnClickListener
+                                }
+                                if (sorted[i].dayFrom > sorted[i - 1].dayTo + 1) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Gap detected between Day ${sorted[i - 1].dayTo} and Day ${sorted[i].dayFrom}. Ranges must be continuous.",
                                         Toast.LENGTH_LONG
                                     ).show()
                                     return@setOnClickListener
@@ -928,6 +1003,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (pushedToCloud) {
                     FirebaseSyncManager.resumeRealtimeListeners(this@MainActivity)
+                } else {
+                    FirebaseSyncManager.schedulePendingBackupPush(this@MainActivity)
                 }
 
                 Toast.makeText(
@@ -1115,14 +1192,9 @@ private fun showExamSelection(
 
                     for (student in classStudents) {
                         val approved = db.schoolDao()
-                            .getStudentExamResultsForYear(
+                            .getApprovedStudentExamResultsForYear(
                                 student.id, exam.examName, exam.academicYear
                             )
-                            .filter {
-                                it.approvalStatus.equals(
-                                    "APPROVED", ignoreCase = true
-                                ) && it.academicYear == exam.academicYear
-                            }
 
                         if (approved.isNotEmpty()) {
                             resultsByStudent[student.id] = approved

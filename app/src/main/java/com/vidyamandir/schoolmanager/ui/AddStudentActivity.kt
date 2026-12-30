@@ -155,7 +155,7 @@ class AddStudentActivity : AppCompatActivity() {
         }
 
         val name = binding.etStudentName.text?.toString()?.trim() ?: ""
-        val rollStr = binding.etRollNo.text?.toString()?.trim() ?: "1"
+        val rollStr = binding.etRollNo.text?.toString()?.trim().orEmpty()
         val father = binding.etFatherName.text?.toString()?.trim() ?: ""
         val mother = binding.etMotherName.text?.toString()?.trim() ?: ""
         val phone = binding.etContactPhone.text?.toString()?.trim() ?: ""
@@ -166,7 +166,11 @@ class AddStudentActivity : AppCompatActivity() {
             return
         }
 
-        val rollNo = rollStr.toIntOrNull() ?: 1
+        val rollNo = rollStr.toIntOrNull()
+        if (rollNo == null || rollNo <= 0) {
+            Toast.makeText(this, "Please enter a valid Roll Number (1 or higher)", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             val existingStudents = db.schoolDao().getAllActiveStudents().first()
             val duplicateRoll = existingStudents.any {

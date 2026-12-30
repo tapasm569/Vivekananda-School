@@ -16,46 +16,76 @@ object SchoolDataBackup {
     private const val DB_NAME = "vivekananda_vidyamandir.db"
     private const val PROFILE_ENTRY = "school_profile.properties"
     private const val MAX_SIZE = 150L * 1024L * 1024L
+    private const val MIN_SUPPORTED_DB_VERSION = 4
 
     fun createBackup(context: Context, uri: Uri) {
         val dbFile = context.getDatabasePath(DB_NAME)
         require(dbFile.exists()) { "School database not found" }
 
-        val db = AppDatabase.getDatabase(
-            context,
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
-        )
+        val tempDir = File(context.cacheDir, "backup_staging")
+        tempDir.deleteRecursively()
+        check(tempDir.mkdirs()) { "Cannot create backup staging folder" }
+        val snapshotDb = File(tempDir, DB_NAME)
 
-        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { }
-
-        val properties = Properties()
-        val prefs = context.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
-
-        prefs.all.forEach { (key, value) ->
-            when (value) {
-                is String -> properties.setProperty("s:$key", value)
-                is Int -> properties.setProperty("i:$key", value.toString())
-                is Float -> properties.setProperty("f:$key", value.toString())
-                is Long -> properties.setProperty("l:$key", value.toString())
-                is Boolean -> properties.setProperty("b:$key", value.toString())
+        FirebaseSyncManager.pauseRealtimeListeners()
+        try {
+            val db = AppDatabase.getDatabase(
+                context,
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+            )
+            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val busy = cursor.getInt(0)
+                    require(busy == 0) { "Database is busy; please try backup again in a moment" }
+                }
+            }
+            AppDatabase.closeDatabase()
+            dbFile.copyTo(snapshotDb, overwrite = true)
+        } finally {
+            AppDatabase.getDatabase(
+                context.applicationContext,
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+            )
+            if (!FirebaseSyncManager.hasPendingBackupPush(context)) {
+                FirebaseSyncManager.resumeRealtimeListeners(context)
             }
         }
 
-        context.contentResolver.openOutputStream(uri)?.use { output ->
-            ZipOutputStream(output).use { zip ->
-                zip.putNextEntry(ZipEntry(DB_NAME))
-                FileInputStream(dbFile).use { it.copyTo(zip) }
-                zip.closeEntry()
+        try {
+            val properties = Properties()
+            val prefs = context.getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
 
-                zip.putNextEntry(ZipEntry(PROFILE_ENTRY))
-                properties.store(zip, "Vivekananda Vidyamandir profile")
-                zip.closeEntry()
-
-                zip.putNextEntry(ZipEntry("backup_info.txt"))
-                zip.write("Vivekananda Vidyamandir\nDatabase version: 9\n".toByteArray())
-                zip.closeEntry()
+            prefs.all.forEach { (key, value) ->
+                when (value) {
+                    is String -> properties.setProperty("s:$key", value)
+                    is Int -> properties.setProperty("i:$key", value.toString())
+                    is Float -> properties.setProperty("f:$key", value.toString())
+                    is Long -> properties.setProperty("l:$key", value.toString())
+                    is Boolean -> properties.setProperty("b:$key", value.toString())
+                }
             }
-        } ?: error("Cannot create backup file")
+
+            context.contentResolver.openOutputStream(uri)?.use { output ->
+                ZipOutputStream(output).use { zip ->
+                    zip.putNextEntry(ZipEntry(DB_NAME))
+                    FileInputStream(snapshotDb).use { it.copyTo(zip) }
+                    zip.closeEntry()
+
+                    zip.putNextEntry(ZipEntry(PROFILE_ENTRY))
+                    properties.store(zip, "School profile")
+                    zip.closeEntry()
+
+                    zip.putNextEntry(ZipEntry("backup_info.txt"))
+                    zip.write(
+                        "${SchoolProfileHelper.load(context).schoolName}\nDatabase version: ${AppDatabase.CURRENT_DB_VERSION}\n"
+                            .toByteArray()
+                    )
+                    zip.closeEntry()
+                }
+            } ?: error("Cannot create backup file")
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 
     fun restoreBackup(context: Context, uri: Uri) {
@@ -115,8 +145,14 @@ object SchoolDataBackup {
                 }
 
                 sqlite.rawQuery("PRAGMA user_version", null).use { cursor ->
-                    require(cursor.moveToFirst() && cursor.getInt(0) >= 4) {
-                        "Incompatible database version"
+                    require(cursor.moveToFirst()) { "Cannot read backup database version" }
+                    val version = cursor.getInt(0)
+                    require(version in MIN_SUPPORTED_DB_VERSION..AppDatabase.CURRENT_DB_VERSION) {
+                        if (version > AppDatabase.CURRENT_DB_VERSION) {
+                            "Backup was created by a newer app version (DB v$version). Update the app first."
+                        } else {
+                            "Incompatible older database version (DB v$version)."
+                        }
                     }
                 }
 
@@ -146,7 +182,7 @@ object SchoolDataBackup {
                 context,
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
             )
-            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { }
+            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { }
 
             AppDatabase.closeDatabase()
 

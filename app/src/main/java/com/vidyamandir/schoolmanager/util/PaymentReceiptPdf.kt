@@ -80,8 +80,11 @@ object PaymentReceiptPdf {
 
         paint.color = if (payment.isCancelled) red else navy
         canvas.drawRect(0f, 0f, 595f, 150f, paint)
-        text("VIVEKANANDA VIDYAMANDIR", 42f, 55f, 23f, android.graphics.Color.WHITE, true)
-        text("Dhupguri, Jalpaiguri", 42f, 82f, 13f, android.graphics.Color.WHITE)
+        val profile = SchoolProfileHelper.load(context)
+        val schoolTitle = profile.schoolName.uppercase()
+        val schoolAddr = SchoolProfileHelper.addressOrDefault(context)
+        text(schoolTitle, 42f, 55f, if (schoolTitle.length > 26) 18f else 23f, android.graphics.Color.WHITE, true)
+        text(schoolAddr, 42f, 82f, 13f, android.graphics.Color.WHITE)
         val bannerTitle = if (payment.isCancelled) "CANCELLED / VOIDED RECEIPT" else "OFFICIAL FEE PAYMENT RECEIPT"
         text(bannerTitle, 42f, 119f, 14f, android.graphics.Color.WHITE, true)
 

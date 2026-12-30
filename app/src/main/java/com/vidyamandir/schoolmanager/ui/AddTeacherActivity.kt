@@ -107,6 +107,13 @@ class AddTeacherActivity : AppCompatActivity() {
             return
         }
 
+        val storedAdminPass = getSharedPreferences("vv_school_profile", android.content.Context.MODE_PRIVATE)
+            .getString("admin_password", LoginActivity.DEFAULT_ADMIN_PASSWORD)
+        if (PasswordHelper.matches(password, storedAdminPass)) {
+            Toast.makeText(this, "Teacher password cannot match the Admin password.", Toast.LENGTH_LONG).show()
+            return
+        }
+
         lifecycleScope.launch(Dispatchers.IO) {
             val duplicate = db.schoolDao().getAllTeachers().first().any {
                 PasswordHelper.matches(password, it.password)

@@ -280,10 +280,19 @@ object FeeCalculator {
                         ).toInt() + 1
                     } else 0
 
-                    val rawFine = rules
-                        .filter { overdueDays >= it.dayFrom && overdueDays <= it.dayTo }
-                        .maxByOrNull { it.dayFrom }
-                        ?.fineAmount ?: 0.0
+                    val rawFine = if (overdueDays <= 0) {
+                        0.0
+                    } else {
+                        rules
+                            .filter { overdueDays >= it.dayFrom && overdueDays <= it.dayTo }
+                            .maxByOrNull { it.dayFrom }
+                            ?.fineAmount
+                            ?: rules
+                                .filter { overdueDays >= it.dayFrom }
+                                .maxByOrNull { it.dayFrom }
+                                ?.fineAmount
+                            ?: 0.0
+                    }
 
                     val alreadyCreditedFine = fineCreditByPeriod[key] ?: 0.0
                     lateFee = maxOf(0.0, rawFine - alreadyCreditedFine)

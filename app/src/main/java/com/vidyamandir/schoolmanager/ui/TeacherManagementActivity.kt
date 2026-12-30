@@ -116,6 +116,12 @@ class TeacherManagementActivity : AppCompatActivity() {
                     Toast.makeText(this, "Password must be at least 4 characters", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
+                val storedAdminPass = getSharedPreferences("vv_school_profile", android.content.Context.MODE_PRIVATE)
+                    .getString("admin_password", LoginActivity.DEFAULT_ADMIN_PASSWORD)
+                if (PasswordHelper.matches(newPass, storedAdminPass)) {
+                    Toast.makeText(this, "Teacher password cannot match the Admin password.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
                 lifecycleScope.launch(Dispatchers.IO) {
                     val conflict = db.schoolDao().getAllTeachers().first().any {
                         it.id != teacher.id && PasswordHelper.matches(newPass, it.password)

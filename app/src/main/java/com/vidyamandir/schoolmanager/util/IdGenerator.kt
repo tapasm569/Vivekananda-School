@@ -1,12 +1,15 @@
 package com.vidyamandir.schoolmanager.util
 
 import android.content.Context
-import kotlin.random.Random
+import android.provider.Settings
+import java.security.SecureRandom
+import java.util.UUID
+import kotlin.math.abs
 
 object IdGenerator {
 
     private const val PREFS_NAME = "vv_device_id_prefs"
-    private const val KEY_DEVICE_TAG = "device_tag"
+    private const val KEY_DEVICE_TAG = "device_tag_v2"
     private const val EPOCH_OFFSET_MS = 1_700_000_000_000L
 
     @Volatile
@@ -15,13 +18,19 @@ object IdGenerator {
     private var sequence: Int = 0
 
     fun getDeviceTag(context: Context): Int {
-        if (cachedDeviceTag in 100..999) return cachedDeviceTag
+        if (cachedDeviceTag in 1000..9999) return cachedDeviceTag
         synchronized(this) {
-            if (cachedDeviceTag in 100..999) return cachedDeviceTag
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (cachedDeviceTag in 1000..9999) return cachedDeviceTag
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             var tag = prefs.getInt(KEY_DEVICE_TAG, -1)
-            if (tag !in 100..999) {
-                tag = Random.nextInt(100, 1000)
+            if (tag !in 1000..9999) {
+                val androidId = runCatching {
+                    Settings.Secure.getString(appCtx.contentResolver, Settings.Secure.ANDROID_ID)
+                }.getOrNull().orEmpty()
+                val rand = SecureRandom().nextInt(9000)
+                val combined = abs((androidId.hashCode() xor rand)) % 9000
+                tag = 1000 + combined
                 prefs.edit().putInt(KEY_DEVICE_TAG, tag).apply()
             }
             cachedDeviceTag = tag
@@ -29,10 +38,6 @@ object IdGenerator {
         }
     }
 
-    /**
-     * Generates a strictly unique, positive 64-bit Long ID safe for Room, Firebase RTDB, and JSON (< 9e15).
-     * Never collides with legacy SQLite auto-increment IDs (1..999999) or across multiple phones.
-     */
     @Synchronized
     fun nextId(context: Context): Long {
         val deviceTag = getDeviceTag(context)
@@ -51,12 +56,12 @@ object IdGenerator {
         }
         lastTimestampMs = now
         val relativeMs = (now - EPOCH_OFFSET_MS).coerceAtLeast(100_000L)
-        return (relativeMs * 10_000L) + (deviceTag.toLong() * 10L) + sequence.toLong()
+        return (relativeMs * 100_000L) + (deviceTag.toLong() * 10L) + sequence.toLong()
     }
 
     fun nextReceiptNo(context: Context): String {
         val tag = getDeviceTag(context)
-        val uniqueSuffix = nextId(context).toString().takeLast(9)
-        return "REC-$tag-$uniqueSuffix"
+        val uuidPart = UUID.randomUUID().toString().replace("-", "").substring(0, 8).uppercase()
+        return "REC-$tag-$uuidPart"
     }
 }

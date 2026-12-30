@@ -329,7 +329,7 @@ class StudentProfileActivity : AppCompatActivity() {
         val month = value("month").toIntOrNull()
 
         if (name.isBlank() || phone.isBlank() || fee == null ||
-            fee < 0 || roll == null || month == null || month !in 1..12
+            fee < 0 || roll == null || roll <= 0 || month == null || month !in 1..12
         ) {
             Toast.makeText(this, "Please check the entered details", Toast.LENGTH_LONG).show()
             return

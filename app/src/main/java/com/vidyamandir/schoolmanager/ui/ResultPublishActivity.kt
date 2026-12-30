@@ -47,43 +47,53 @@ data class PublishSubjectRow(
     val passMarks: Int,
     val hasTerm1: Boolean,
     val maxTerm1: Int,
-    var term1Marks: Int = 0,
+    var term1Marks: Int? = null,
     val hasTerm2: Boolean,
     val maxTerm2: Int,
-    var term2Marks: Int = 0,
+    var term2Marks: Int? = null,
     val hasTerm3Written: Boolean,
     val maxTerm3Written: Int,
-    var term3WrittenMarks: Int = 0,
+    var term3WrittenMarks: Int? = null,
     val hasTerm3Oral: Boolean,
     val maxTerm3Oral: Int,
-    var term3OralMarks: Int = 0,
+    var term3OralMarks: Int? = null,
     val term3WrittenLabel: String = "Written",
     val term3OralLabel: String = "Oral/Pr."
 ) {
+    val hasAnyEnteredMark: Boolean
+        get() = (hasTerm1 && term1Marks != null) ||
+            (hasTerm2 && term2Marks != null) ||
+            (hasTerm3Written && term3WrittenMarks != null) ||
+            (hasTerm3Oral && term3OralMarks != null)
+
     val totalObtained: Int
-        get() = (if (hasTerm1) term1Marks else 0) +
-            (if (hasTerm2) term2Marks else 0) +
-            (if (hasTerm3Written) term3WrittenMarks else 0) +
-            (if (hasTerm3Oral) term3OralMarks else 0)
+        get() = (if (hasTerm1) (term1Marks ?: 0) else 0) +
+            (if (hasTerm2) (term2Marks ?: 0) else 0) +
+            (if (hasTerm3Written) (term3WrittenMarks ?: 0) else 0) +
+            (if (hasTerm3Oral) (term3OralMarks ?: 0) else 0)
 
     val grade: String
         get() = GradeCalculator.calculate(totalObtained, fullMarks).grade
 
     fun validationErrors(): List<String> {
         val errors = mutableListOf<String>()
-        if (hasTerm1 && term1Marks > maxTerm1) {
-            errors.add("• $subjectName (1st Term): entered $term1Marks, full marks is $maxTerm1")
+        val t1 = term1Marks ?: 0
+        val t2 = term2Marks ?: 0
+        val t3w = term3WrittenMarks ?: 0
+        val t3o = term3OralMarks ?: 0
+        if (hasTerm1 && t1 > maxTerm1) {
+            errors.add("• $subjectName (1st Term): entered $t1, full marks is $maxTerm1")
         }
-        if (hasTerm2 && term2Marks > maxTerm2) {
-            errors.add("• $subjectName (2nd Term): entered $term2Marks, full marks is $maxTerm2")
+        if (hasTerm2 && t2 > maxTerm2) {
+            errors.add("• $subjectName (2nd Term): entered $t2, full marks is $maxTerm2")
         }
-        if (hasTerm3Written && term3WrittenMarks > maxTerm3Written) {
+        if (hasTerm3Written && t3w > maxTerm3Written) {
             val lbl = if (term3WrittenLabel.equals("Drill", true)) "Drill" else "3rd Term Written"
-            errors.add("• $subjectName ($lbl): entered $term3WrittenMarks, full marks is $maxTerm3Written")
+            errors.add("• $subjectName ($lbl): entered $t3w, full marks is $maxTerm3Written")
         }
-        if (hasTerm3Oral && term3OralMarks > maxTerm3Oral) {
+        if (hasTerm3Oral && t3o > maxTerm3Oral) {
             val lbl = if (term3OralLabel.equals("W.E.", true)) "W.E." else "3rd Term Oral/Pr."
-            errors.add("• $subjectName ($lbl): entered $term3OralMarks, full marks is $maxTerm3Oral")
+            errors.add("• $subjectName ($lbl): entered $t3o, full marks is $maxTerm3Oral")
         }
         if (errors.isEmpty() && totalObtained > fullMarks) {
             errors.add("• $subjectName (Total): entered $totalObtained, full marks is $fullMarks")
@@ -131,10 +141,22 @@ class ResultPublishActivity : AppCompatActivity() {
         val canExportPdf = RoleGuard.hasPermission(this, RoleGuard.PERM_EXPORT_MARKSHEET)
         val canAutoApprove = RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)
         binding.btnGeneratePdf.visibility = if (canExportPdf) View.VISIBLE else View.GONE
+
         if (!canAutoApprove) {
             binding.toolbar.title = "Submit 3-Term Marks"
             binding.btnSaveMarks.text = "Submit"
             binding.btnSaveAndNext.text = "Submit & Next"
+            binding.btnToggleRemarks.text = "▾ Progress, Attendance & Remarks (Admin / Approver Only)"
+            listOf(
+                binding.etProgress,
+                binding.etAttendance,
+                binding.etCharacter,
+                binding.etPosition,
+                binding.etRemarks
+            ).forEach {
+                it.isEnabled = false
+                it.isFocusable = false
+            }
         }
 
         adapter = PublishMarkAdapter(subjectRows, { activeTermMode }) {
@@ -320,12 +342,11 @@ class ResultPublishActivity : AppCompatActivity() {
         isLoadingStudentMarks = true
         setActionButtonsEnabled(false)
 
-        // Reset rows immediately so previous student's marks can never leak into next student
         subjectRows.forEach {
-            it.term1Marks = 0
-            it.term2Marks = 0
-            it.term3WrittenMarks = 0
-            it.term3OralMarks = 0
+            it.term1Marks = null
+            it.term2Marks = null
+            it.term3WrittenMarks = null
+            it.term3OralMarks = null
         }
         adapter.notifyDataSetChanged()
 
@@ -353,17 +374,20 @@ class ResultPublishActivity : AppCompatActivity() {
 
                 subjectRows.forEach { row ->
                     val existing = loadedBySubject[row.subjectName.trim().lowercase()]
-                    row.term1Marks = existing?.term1Marks ?: 0
-                    row.term2Marks = existing?.term2Marks ?: 0
-                    row.term3WrittenMarks = when {
-                        existing == null -> 0
-                        existing.term3WrittenMarks > 0 -> existing.term3WrittenMarks
-                        else -> existing.writtenMarks
-                    }
-                    row.term3OralMarks = when {
-                        existing == null -> 0
-                        existing.term3OralMarks > 0 -> existing.term3OralMarks
-                        else -> existing.oralMarks
+                    if (existing == null) {
+                        row.term1Marks = null
+                        row.term2Marks = null
+                        row.term3WrittenMarks = null
+                        row.term3OralMarks = null
+                    } else {
+                        row.term1Marks = if (row.hasTerm1) existing.term1Marks else null
+                        row.term2Marks = if (row.hasTerm2) existing.term2Marks else null
+                        row.term3WrittenMarks = if (row.hasTerm3Written) {
+                            if (existing.term3WrittenMarks > 0) existing.term3WrittenMarks else existing.writtenMarks
+                        } else null
+                        row.term3OralMarks = if (row.hasTerm3Oral) {
+                            if (existing.term3OralMarks > 0) existing.term3OralMarks else existing.oralMarks
+                        } else null
                     }
                 }
 
@@ -410,10 +434,11 @@ class ResultPublishActivity : AppCompatActivity() {
         binding.btnToggleRemarks.setOnClickListener {
             val show = binding.llRemarksBody.visibility != View.VISIBLE
             binding.llRemarksBody.visibility = if (show) View.VISIBLE else View.GONE
+            val suffix = if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) "" else " (Admin Only)"
             binding.btnToggleRemarks.text = if (show) {
-                "▴ Hide Progress, Attendance, Character & Remarks"
+                "▴ Hide Progress, Attendance, Character & Remarks$suffix"
             } else {
-                "▾ Progress, Attendance, Character & Remarks"
+                "▾ Progress, Attendance, Character & Remarks$suffix"
             }
         }
 
@@ -441,7 +466,11 @@ class ResultPublishActivity : AppCompatActivity() {
         }
 
         binding.btnGeneratePdf.setOnClickListener {
-            saveCurrentStudentMarks {
+            if (RoleGuard.hasPermission(this, RoleGuard.PERM_APPROVE_MARKSHEET)) {
+                saveCurrentStudentMarks {
+                    generateAndOpenPdf()
+                }
+            } else {
                 generateAndOpenPdf()
             }
         }
@@ -513,10 +542,12 @@ class ResultPublishActivity : AppCompatActivity() {
                             student.id, exam.examName, exam.academicYear, subjectName
                         )
 
-                        val t1 = if (row.hasTerm1) row.term1Marks.coerceIn(0, row.maxTerm1) else 0
-                        val t2 = if (row.hasTerm2) row.term2Marks.coerceIn(0, row.maxTerm2) else 0
-                        val t3w = if (row.hasTerm3Written) row.term3WrittenMarks.coerceIn(0, row.maxTerm3Written) else 0
-                        val t3o = if (row.hasTerm3Oral) row.term3OralMarks.coerceIn(0, row.maxTerm3Oral) else 0
+                        if (existing == null && !row.hasAnyEnteredMark) return@forEach
+
+                        val t1 = if (row.hasTerm1) (row.term1Marks ?: 0).coerceIn(0, row.maxTerm1) else 0
+                        val t2 = if (row.hasTerm2) (row.term2Marks ?: 0).coerceIn(0, row.maxTerm2) else 0
+                        val t3w = if (row.hasTerm3Written) (row.term3WrittenMarks ?: 0).coerceIn(0, row.maxTerm3Written) else 0
+                        val t3o = if (row.hasTerm3Oral) (row.term3OralMarks ?: 0).coerceIn(0, row.maxTerm3Oral) else 0
                         val total = t1 + t2 + t3w + t3o
 
                         val oldT1 = existing?.term1Marks ?: 0
@@ -533,17 +564,27 @@ class ResultPublishActivity : AppCompatActivity() {
                         }
                         val marksChanged = existing == null ||
                             t1 != oldT1 || t2 != oldT2 || t3w != oldT3W || t3o != oldT3O
+                        val wasRejected = existing?.approvalStatus.equals("REJECTED", ignoreCase = true)
 
                         if (!canAutoApprove) {
-                            if (existing == null && total == 0) return@forEach
-                            if (existing != null && !marksChanged) return@forEach
+                            if (existing != null && !marksChanged && !wasRejected) return@forEach
                         }
 
                         val newApprovalStatus = if (canAutoApprove) "APPROVED" else "PENDING"
                         if (newApprovalStatus == "PENDING") pendingSubmittedCount++
 
+                        val createNewRevision = !canAutoApprove &&
+                            existing != null &&
+                            existing.approvalStatus.equals("APPROVED", ignoreCase = true)
+
+                        val targetId = if (existing == null || createNewRevision) {
+                            IdGenerator.nextId(this@ResultPublishActivity)
+                        } else {
+                            existing.id
+                        }
+
                         val result = ExamResult(
-                            id = existing?.id ?: IdGenerator.nextId(this@ResultPublishActivity),
+                            id = targetId,
                             studentId = student.id,
                             examName = exam.examName,
                             academicYear = exam.academicYear,
@@ -562,7 +603,7 @@ class ResultPublishActivity : AppCompatActivity() {
                             term3OralMarks = t3o
                         )
 
-                        val savedId = if (existing != null) {
+                        val savedId = if (existing != null && !createNewRevision) {
                             dao.updateExamResult(result)
                             existing.id
                         } else {
@@ -571,20 +612,22 @@ class ResultPublishActivity : AppCompatActivity() {
                         savedResultsForSync.add(result.copy(id = savedId))
                     }
 
-                    val existingSummary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
-                    val summaryObj = StudentExamSummary(
-                        id = existingSummary?.id ?: IdGenerator.nextId(this@ResultPublishActivity),
-                        studentId = student.id,
-                        examName = exam.examName,
-                        academicYear = exam.academicYear,
-                        progress = progress,
-                        attendance = attendance,
-                        character = character,
-                        positionInClass = position,
-                        remarks = remarks
-                    )
-                    val savedSummaryId = dao.insertStudentExamSummary(summaryObj)
-                    savedSummaryForSync = summaryObj.copy(id = savedSummaryId)
+                    if (canAutoApprove) {
+                        val existingSummary = dao.getStudentExamSummary(student.id, exam.examName, exam.academicYear)
+                        val summaryObj = StudentExamSummary(
+                            id = existingSummary?.id ?: IdGenerator.nextId(this@ResultPublishActivity),
+                            studentId = student.id,
+                            examName = exam.examName,
+                            academicYear = exam.academicYear,
+                            progress = progress,
+                            attendance = attendance,
+                            character = character,
+                            positionInClass = position,
+                            remarks = remarks
+                        )
+                        val savedSummaryId = dao.insertStudentExamSummary(summaryObj)
+                        savedSummaryForSync = summaryObj.copy(id = savedSummaryId)
+                    }
                 }
 
                 recoveredSubjectsForSync.forEach { FirebaseSyncManager.syncExamSubject(it) }
@@ -632,14 +675,10 @@ class ResultPublishActivity : AppCompatActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             val dao = db.schoolDao()
-            // Strict APPROVED filter so unapproved/pending marks can NEVER print on a report card
-            val examResults = dao.getStudentExamResultsForYear(student.id, exam.examName, exam.academicYear)
-                .filter { it.approvalStatus.equals("APPROVED", ignoreCase = true) }
-            val allExamResults = dao.getResultsForExam(exam.examName, exam.academicYear)
+            val examResults = dao.getApprovedStudentExamResultsForYear(student.id, exam.examName, exam.academicYear)
+            val allApprovedExamResults = dao.getApprovedResultsForExam(exam.examName, exam.academicYear)
             val classIds = classStudents.map { it.id }.toSet()
-            val classResults = allExamResults.filter {
-                it.studentId in classIds && it.approvalStatus.equals("APPROVED", ignoreCase = true)
-            }
+            val classResults = allApprovedExamResults.filter { it.studentId in classIds }
 
             val highestBySubject = classResults
                 .groupBy { it.subjectName.trim().lowercase() }
@@ -716,22 +755,23 @@ class ResultPublishActivity : AppCompatActivity() {
             holder: ViewHolder,
             til: TextInputLayout,
             editText: EditText,
-            currentVal: Int,
+            currentVal: Int?,
             maxVal: Int,
-            onUpdate: (Int) -> Unit
+            onUpdate: (Int?) -> Unit
         ) {
             holder.watchers.remove(editText)?.let { editText.removeTextChangedListener(it) }
-            val text = if (currentVal == 0) "" else currentVal.toString()
+            val text = currentVal?.toString() ?: ""
             if (editText.text?.toString() != text) {
                 editText.setText(text)
             }
-            til.error = if (currentVal > maxVal) "Max $maxVal" else null
+            til.error = if ((currentVal ?: 0) > maxVal) "Max $maxVal" else null
 
             val watcher = object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    val v = (s?.toString()?.toIntOrNull() ?: 0).coerceAtLeast(0)
-                    til.error = if (v > maxVal) "Max $maxVal" else null
+                    val raw = s?.toString()?.trim().orEmpty()
+                    val v = if (raw.isEmpty()) null else (raw.toIntOrNull() ?: 0).coerceAtLeast(0)
+                    til.error = if ((v ?: 0) > maxVal) "Max $maxVal" else null
                     onUpdate(v)
                 }
                 override fun afterTextChanged(s: Editable?) {}
@@ -771,6 +811,10 @@ class ResultPublishActivity : AppCompatActivity() {
                     b.tvGradeBadge.text = "ERROR: > Max"
                     b.tvGradeBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
                     b.tvGradeBadge.setTextColor(Color.parseColor("#DC2626"))
+                } else if (!item.hasAnyEnteredMark) {
+                    b.tvGradeBadge.text = "Not Entered"
+                    b.tvGradeBadge.setBackgroundColor(Color.parseColor("#F1F5F9"))
+                    b.tvGradeBadge.setTextColor(Color.parseColor("#64748B"))
                 } else {
                     b.tvGradeBadge.text = "${item.totalObtained}/${item.fullMarks} • ${item.grade}"
                     b.tvGradeBadge.setBackgroundColor(Color.parseColor("#DCFCE7"))

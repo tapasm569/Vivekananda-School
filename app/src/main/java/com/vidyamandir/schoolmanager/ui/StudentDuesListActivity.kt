@@ -84,8 +84,11 @@ class StudentDuesListActivity : AppCompatActivity() {
                 }
             }
 
+            val canCollect = RoleGuard.hasPermission(this@StudentDuesListActivity, RoleGuard.PERM_COLLECT_FEE)
+            val canProfile = RoleGuard.hasPermission(this@StudentDuesListActivity, RoleGuard.PERM_STUDENTS)
+            val canWhatsApp = RoleGuard.hasPermission(this@StudentDuesListActivity, RoleGuard.PERM_WHATSAPP)
             withContext(Dispatchers.Main) {
-                binding.rvStudents.adapter = DuesAdapter(displayList, mode) { student ->
+                binding.rvStudents.adapter = DuesAdapter(displayList, mode, canCollect, canProfile, canWhatsApp) { student ->
                     StudentReceiptActions.show(
                         this@StudentDuesListActivity,
                         this@StudentDuesListActivity,
@@ -99,6 +102,9 @@ class StudentDuesListActivity : AppCompatActivity() {
     class DuesAdapter(
         private val list: List<StudentDueEntry>,
         private val mode: String,
+        private val canCollect: Boolean,
+        private val canProfile: Boolean,
+        private val canWhatsApp: Boolean,
         private val onReceiptsClick: (Student) -> Unit
     ) : RecyclerView.Adapter<DuesAdapter.ViewHolder>() {
 
@@ -127,10 +133,11 @@ class StudentDuesListActivity : AppCompatActivity() {
             }
 
             ImageHelper.loadProfilePhoto(s.photoUri, holder.binding.ivStudentAvatar, android.R.drawable.sym_def_app_icon)
-            holder.binding.root.setOnClickListener { StudentCardActions.openProfile(holder.itemView.context, s) }
+            holder.binding.root.setOnClickListener { if (canProfile) StudentCardActions.openProfile(holder.itemView.context, s) }
+            holder.binding.btnStudentWhatsApp.visibility = if (canWhatsApp) android.view.View.VISIBLE else android.view.View.GONE
             holder.binding.btnStudentWhatsApp.setOnClickListener { StudentCardActions.whatsapp(holder.itemView.context, s) }
             holder.binding.btnStudentCall.setOnClickListener { StudentCardActions.call(holder.itemView.context, s) }
-            holder.binding.btnCollectDue.visibility = if (mode == "DUE") android.view.View.VISIBLE else android.view.View.GONE
+            holder.binding.btnCollectDue.visibility = if (mode == "DUE" && canCollect) android.view.View.VISIBLE else android.view.View.GONE
             holder.binding.btnCollectDue.setOnClickListener { StudentCardActions.collect(holder.itemView.context, s) }
             holder.binding.btnStudentReceipts.visibility = android.view.View.VISIBLE
             holder.binding.btnStudentReceipts.setOnClickListener { onReceiptsClick(s) }

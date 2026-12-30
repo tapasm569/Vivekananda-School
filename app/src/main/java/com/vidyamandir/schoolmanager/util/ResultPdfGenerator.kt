@@ -390,12 +390,15 @@ class ResultPdfGenerator(private val context: Context) {
 
         drawDecorativePanelFrame(rLeft, pTop, rRight, pBottom)
 
+        val schoolProfile = SchoolProfileHelper.load(context)
+        val schoolTitleUpper = schoolProfile.schoolName.uppercase()
+
         // School Title
         textPaint.color = maroon
-        textPaint.textSize = 19f
+        textPaint.textSize = if (schoolTitleUpper.length > 26) 15f else 19f
         textPaint.typeface = Typeface.DEFAULT_BOLD
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("VIVEKANANDA VIDYAMANDIR", rCx, pTop + 30f, textPaint)
+        canvas.drawText(schoolTitleUpper, rCx, pTop + 30f, textPaint)
 
         strokePaint.color = gold
         strokePaint.strokeWidth = 1.2f
@@ -441,9 +444,17 @@ class ResultPdfGenerator(private val context: Context) {
         textPaint.textSize = 9.2f
         textPaint.typeface = Typeface.DEFAULT_BOLD
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("NETAJEE PARA, WARD NO-03", rCx, fy, textPaint)
-        fy += 11.5f
-        canvas.drawText("DHUPGURI : JALPAIGURI", rCx, fy, textPaint)
+        if (schoolProfile.address.isNotBlank()) {
+            val addrUpper = schoolProfile.address.uppercase()
+            val addrParts = addrUpper.split(",", limit = 2)
+            canvas.drawText(addrParts[0].trim().take(36), rCx, fy, textPaint)
+            fy += 11.5f
+            canvas.drawText(addrParts.getOrNull(1)?.trim()?.take(36).orEmpty(), rCx, fy, textPaint)
+        } else {
+            canvas.drawText("NETAJEE PARA, WARD NO-03", rCx, fy, textPaint)
+            fy += 11.5f
+            canvas.drawText("DHUPGURI : JALPAIGURI", rCx, fy, textPaint)
+        }
 
         fy += 5f
         val pillW = 92f
@@ -757,18 +768,26 @@ class ResultPdfGenerator(private val context: Context) {
 
         val colXs = listOf(xSub, xFull, xPass, xT1, xT2, xT3W, xT3O, xT3Tot, xTotal, xHigh, xGrade, xEnd)
 
+        val schoolProfile = SchoolProfileHelper.load(context)
+        val schoolTitleUpper = schoolProfile.schoolName.uppercase()
+        val addrLine = if (schoolProfile.address.isNotBlank()) {
+            "${schoolProfile.address.uppercase()}  •  ESTD.- 1994"
+        } else {
+            "NETAJEE PARA, WARD NO-03, DHUPGURI : JALPAIGURI  •  ESTD.- 1994"
+        }
+
         // ==================== SCHOOL DETAILS HEADER (PAGE 2) ====================
         val centerX = a4Width / 2f
         textPaint.color = maroon
-        textPaint.textSize = 16f
+        textPaint.textSize = if (schoolTitleUpper.length > 28) 13.5f else 16f
         textPaint.typeface = Typeface.DEFAULT_BOLD
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("VIVEKANANDA VIDYAMANDIR", centerX, 32f, textPaint)
+        canvas.drawText(schoolTitleUpper, centerX, 32f, textPaint)
 
         textPaint.color = navyText
         textPaint.textSize = 8.8f
         textPaint.typeface = Typeface.DEFAULT_BOLD
-        canvas.drawText("NETAJEE PARA, WARD NO-03, DHUPGURI : JALPAIGURI  •  ESTD.- 1994", centerX, 45f, textPaint)
+        canvas.drawText(addrLine.take(72), centerX, 45f, textPaint)
 
         textPaint.color = inkText
         textPaint.textSize = 8.2f
@@ -871,7 +890,7 @@ class ResultPdfGenerator(private val context: Context) {
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("VIVEKANANDA VIDYAMANDIR", (xSub + xEnd) / 2f, (bodyTop + bodyBottom) / 2f + 12f, wmPaint)
+        canvas.drawText(schoolTitleUpper.take(28), (xSub + xEnd) / 2f, (bodyTop + bodyBottom) / 2f + 12f, wmPaint)
         canvas.restore()
 
         var curY = bodyTop
@@ -1063,8 +1082,9 @@ class ResultPdfGenerator(private val context: Context) {
         val boxGap = 10f
         val boxW = (xEnd - xSub - boxGap * 2f) / 3f
 
-        val pctLabel = if (grandFull > 0) GradeCalculator.formatPercentage(overallRes.percentage) else "—"
-        val gradeLabel = if (grandFull > 0) "${overallRes.grade} (${overallRes.remark.substringBefore("/")})" else "—"
+        val showOverallScore = grandFull > 0 && missingSubjectsCount == 0
+        val pctLabel = if (showOverallScore) GradeCalculator.formatPercentage(overallRes.percentage) else "—"
+        val gradeLabel = if (showOverallScore) "${overallRes.grade} (${overallRes.remark.substringBefore("/")})" else "—"
 
         val summaryBoxes = listOf(
             Triple("RESULT", resultLabel, resultColor),

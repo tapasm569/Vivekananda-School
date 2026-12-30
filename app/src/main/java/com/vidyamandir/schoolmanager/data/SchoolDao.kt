@@ -38,6 +38,9 @@ interface SchoolDao {
     @Delete
     suspend fun deleteClass(schoolClass: SchoolClass)
 
+    @Query("DELETE FROM classes WHERE id = :id")
+    suspend fun deleteClassById(id: Long)
+
     @Query("DELETE FROM classes WHERE id NOT IN (:ids)")
     suspend fun deleteClassesNotIn(ids: List<Long>)
 
@@ -69,6 +72,9 @@ interface SchoolDao {
 
     @Delete
     suspend fun deleteTeacher(teacher: Teacher)
+
+    @Query("DELETE FROM teachers WHERE id = :id")
+    suspend fun deleteTeacherById(id: Long)
 
     @Query("DELETE FROM teachers WHERE id NOT IN (:ids)")
     suspend fun deleteTeachersNotIn(ids: List<Long>)
@@ -180,6 +186,9 @@ interface SchoolDao {
 
     @Delete
     suspend fun deleteExam(exam: ExamDefinition)
+
+    @Query("DELETE FROM exams WHERE id = :id")
+    suspend fun deleteExamById(id: Long)
 
     @Query("DELETE FROM exams WHERE id NOT IN (:ids)")
     suspend fun deleteExamsNotIn(ids: List<Long>)
@@ -320,6 +329,49 @@ interface SchoolDao {
     """)
     fun getPendingMarksheets(): Flow<List<ExamResult>>
 
+
+    @Query("""
+        SELECT * FROM exam_results
+        WHERE studentId = :studentId
+        AND examName = :examName
+        AND academicYear = :academicYear
+        AND approvalStatus = 'APPROVED'
+        AND id = (
+            SELECT MAX(x.id) FROM exam_results x
+            WHERE x.studentId = exam_results.studentId
+            AND x.examName = exam_results.examName
+            AND x.academicYear = exam_results.academicYear
+            AND LOWER(TRIM(x.subjectName)) = LOWER(TRIM(exam_results.subjectName))
+            AND x.approvalStatus = 'APPROVED'
+        )
+        ORDER BY id ASC
+    """)
+    suspend fun getApprovedStudentExamResultsForYear(
+        studentId: Long,
+        examName: String,
+        academicYear: Int
+    ): List<ExamResult>
+
+    @Query("""
+        SELECT * FROM exam_results
+        WHERE examName = :examName
+        AND academicYear = :academicYear
+        AND approvalStatus = 'APPROVED'
+        AND id = (
+            SELECT MAX(x.id) FROM exam_results x
+            WHERE x.studentId = exam_results.studentId
+            AND x.examName = exam_results.examName
+            AND x.academicYear = exam_results.academicYear
+            AND LOWER(TRIM(x.subjectName)) = LOWER(TRIM(exam_results.subjectName))
+            AND x.approvalStatus = 'APPROVED'
+        )
+        ORDER BY studentId ASC, id ASC
+    """)
+    suspend fun getApprovedResultsForExam(
+        examName: String,
+        academicYear: Int
+    ): List<ExamResult>
+
     @Query("UPDATE exam_results SET approvalStatus = :status WHERE id = :id")
     suspend fun updateMarksheetStatus(id: Long, status: String)
 
@@ -339,8 +391,24 @@ interface SchoolDao {
     suspend fun getExamResultComponents(resultId: Long): List<ExamResultComponent>
 
     // --- Fee Payments & Late Rules ---
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun recordPayment(payment: FeePayment): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPaymentIgnore(payment: FeePayment): Long
+
+    @Update
+    suspend fun updatePayment(payment: FeePayment)
+
+    @Transaction
+    suspend fun recordPayment(payment: FeePayment): Long {
+        val rowId = insertPaymentIgnore(payment)
+        if (rowId == -1L) {
+            updatePayment(payment)
+            return payment.id
+        }
+        return rowId
+    }
+
+    @Query("SELECT * FROM fee_payments WHERE receiptNo = :receiptNo LIMIT 1")
+    suspend fun getPaymentByReceiptNo(receiptNo: String): FeePayment?
 
     @Query("SELECT * FROM fee_payments ORDER BY paymentDate DESC")
     fun getAllPayments(): Flow<List<FeePayment>>

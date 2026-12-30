@@ -23,7 +23,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon -x test -x lint
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon -x lint
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

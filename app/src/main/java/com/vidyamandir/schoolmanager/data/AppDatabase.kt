@@ -32,6 +32,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun schoolDao(): SchoolDao
 
     companion object {
+        const val CURRENT_DB_VERSION = 11
+
 
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(database: SupportSQLiteDatabase) {

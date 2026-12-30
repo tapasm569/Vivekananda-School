@@ -75,7 +75,7 @@ object ThermalReceiptPrinter {
                 }
                 socket.connect()
                 socket.outputStream.use { output ->
-                    output.write(buildEscPos(receiptText))
+                    output.write(buildEscPos(activity, receiptText))
                     output.flush()
                 }
                 withContext(Dispatchers.Main) {
@@ -100,7 +100,7 @@ object ThermalReceiptPrinter {
             .replace("•", "-")
             .replace("—", "-")
 
-    private fun buildEscPos(receipt: String): ByteArray {
+    private fun buildEscPos(context: android.content.Context, receipt: String): ByteArray {
         val out = ByteArrayOutputStream()
         fun cmd(vararg bytes: Int) { bytes.forEach { out.write(it) } }
         fun line(text: String = "") {
@@ -111,11 +111,18 @@ object ThermalReceiptPrinter {
         cmd(0x1B, 0x61, 1) // center
         cmd(0x1B, 0x45, 1)
         cmd(0x1D, 0x21, 0x11)
-        line("VIVEKANANDA")
-        line("VIDYAMANDIR")
+        val profile = SchoolProfileHelper.load(context)
+        val titleWords = profile.schoolName.uppercase().split(" ").filter { it.isNotBlank() }
+        if (titleWords.size <= 2) {
+            titleWords.forEach { line(it.take(16)) }
+        } else {
+            val mid = (titleWords.size + 1) / 2
+            line(titleWords.take(mid).joinToString(" ").take(16))
+            line(titleWords.drop(mid).joinToString(" ").take(16))
+        }
         cmd(0x1D, 0x21, 0x00)
         cmd(0x1B, 0x45, 0)
-        line("Dhupguri, Jalpaiguri")
+        line(SchoolProfileHelper.addressOrDefault(context).take(32))
         line("FEE PAYMENT RECEIPT")
         line("================================")
         cmd(0x1B, 0x61, 0)

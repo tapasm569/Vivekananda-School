@@ -2,7 +2,9 @@ package com.vidyamandir.schoolmanager.util
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
@@ -40,11 +42,11 @@ object FirebaseSyncManager {
     @Volatile private var listenersPaused = false
 
     private val activeListeners = mutableListOf<Pair<DatabaseReference, ValueEventListener>>()
+    private var retryNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     fun getDatabase(): FirebaseDatabase {
         rtdbInstance?.let { return it }
         val db = FirebaseDatabase.getInstance(DATABASE_URL)
-        // Enable offline disk persistence so offline writes survive app kills & flush on reconnect
         runCatching { db.setPersistenceEnabled(true) }
         rtdbInstance = db
         return db
@@ -72,7 +74,7 @@ object FirebaseSyncManager {
             .apply()
     }
 
-    private fun hasPendingBackupPush(context: Context): Boolean =
+    fun hasPendingBackupPush(context: Context): Boolean =
         context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_PENDING_BACKUP_PUSH, false)
 
@@ -83,13 +85,52 @@ object FirebaseSyncManager {
             .apply()
     }
 
+    fun schedulePendingBackupPush(context: Context) {
+        val appContext = context.applicationContext
+        synchronized(this) {
+            if (retryNetworkCallback != null) return
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (!hasPendingBackupPush(appContext)) {
+                        unregisterPendingBackupCallback(appContext)
+                        resumeRealtimeListeners(appContext)
+                        return
+                    }
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val pushed = runCatching { replaceCloudWithLocalBackup(appContext) }.getOrDefault(false)
+                        if (pushed) {
+                            setPendingBackupPush(appContext, false)
+                            unregisterPendingBackupCallback(appContext)
+                            resumeRealtimeListeners(appContext)
+                            Log.d(TAG, "Pending offline backup pushed to cloud; listeners resumed.")
+                        }
+                    }
+                }
+            }
+            retryNetworkCallback = callback
+            runCatching { cm.registerNetworkCallback(request, callback) }
+        }
+    }
+
+    private fun unregisterPendingBackupCallback(context: Context) {
+        synchronized(this) {
+            val cb = retryNetworkCallback ?: return
+            retryNetworkCallback = null
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            runCatching { cm?.unregisterNetworkCallback(cb) }
+        }
+    }
+
     private fun <T> attachWriteLog(task: Task<T>, label: String) {
         task.addOnFailureListener { e ->
             Log.e(TAG, "Firebase write failed [$label]: ${e.message}", e)
         }
     }
 
-    // Properly reads both new "isActive" and legacy "active" keys from Firebase RTDB
     private fun parseStudentSnapshot(child: DataSnapshot): Student? {
         val raw = child.getValue(Student::class.java) ?: return null
         val effectiveActive = when {
@@ -111,8 +152,15 @@ object FirebaseSyncManager {
     }
 
     fun init(context: Context) {
-        if (initialized) return
         val appContext = context.applicationContext
+        if (initialized) {
+            if (hasPendingBackupPush(appContext)) {
+                schedulePendingBackupPush(appContext)
+            } else if (listenersPaused) {
+                resumeRealtimeListeners(appContext)
+            }
+            return
+        }
         try {
             if (FirebaseApp.getApps(appContext).isEmpty()) {
                 FirebaseApp.initializeApp(appContext)
@@ -126,9 +174,11 @@ object FirebaseSyncManager {
                         val pushed = runCatching { replaceCloudWithLocalBackup(appContext) }.getOrDefault(false)
                         if (pushed) {
                             setPendingBackupPush(appContext, false)
-                            startRealtimeListenerOnce(appContext)
+                            unregisterPendingBackupCallback(appContext)
+                            resumeRealtimeListeners(appContext)
                         } else {
-                            Log.w(TAG, "Pending backup cloud push deferred until network returns.")
+                            Log.w(TAG, "Pending backup push waiting for internet; registering connectivity retry.")
+                            schedulePendingBackupPush(appContext)
                         }
                     }
                 } else {
@@ -182,7 +232,6 @@ object FirebaseSyncManager {
         startRealtimeListenerOnce(context.applicationContext)
     }
 
-    // Ensures live network + downloads latest school_profile & teachers before fresh-install login
     suspend fun refreshAuthData(context: Context): Boolean = withContext(Dispatchers.IO) {
         try {
             val appContext = context.applicationContext
@@ -211,15 +260,14 @@ object FirebaseSyncManager {
 
             val teachersSnap = Tasks.await(rtdb.getReference("teachers").get(), 10, TimeUnit.SECONDS)
             val teachers = teachersSnap.children.mapNotNull { it.getValue(Teacher::class.java) }
+            val deletedTeachersSnap = Tasks.await(rtdb.getReference("deleted_ids/teachers").get(), 8, TimeUnit.SECONDS)
+            val deletedTeacherIds = deletedTeachersSnap.children.mapNotNull { it.key?.toLongOrNull() }
+
             val scope = CoroutineScope(Dispatchers.IO)
             val dao = AppDatabase.getDatabase(appContext, scope).schoolDao()
             syncMutex.withLock {
-                if (teachers.isEmpty()) {
-                    if (teachersSnap.exists()) dao.deleteAllTeachers()
-                } else {
-                    teachers.forEach { dao.insertTeacher(it) }
-                    dao.deleteTeachersNotIn(teachers.map { it.id })
-                }
+                teachers.forEach { dao.insertTeacher(it) }
+                deletedTeacherIds.forEach { dao.deleteTeacherById(it) }
             }
             true
         } catch (e: Exception) {
@@ -243,10 +291,10 @@ object FirebaseSyncManager {
             }
         }
 
+        // Non-destructive list listener: an empty cloud branch NEVER wipes local records
         fun <T : Any> listenList(
             path: String,
             clazz: Class<T>,
-            allowEmpty: Boolean = false,
             customParser: ((DataSnapshot) -> T?)? = null,
             onData: suspend (SchoolDao, List<T>) -> Unit
         ) {
@@ -263,7 +311,7 @@ object FirebaseSyncManager {
                             Log.e(TAG, "Error parsing item in $path: ${e.message}")
                         }
                     }
-                    if (list.isNotEmpty() || allowEmpty) {
+                    if (list.isNotEmpty()) {
                         scope.launch {
                             if (listenersPaused) return@launch
                             try {
@@ -282,26 +330,52 @@ object FirebaseSyncManager {
             register(ref, listener)
         }
 
-        listenList("classes", SchoolClass::class.java, allowEmpty = true) { dao, classes ->
-            syncMutex.withLock {
-                if (classes.isEmpty()) {
-                    dao.deleteAllClasses()
-                } else {
-                    classes.forEach { dao.insertClass(it) }
-                    dao.deleteClassesNotIn(classes.map { it.id })
+        // Explicit tombstone listener: deletes ONLY IDs explicitly deleted by an Admin
+        val tombstoneRef = db.getReference("deleted_ids")
+        val tombstoneListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (listenersPaused || !snapshot.exists()) return
+                val delClasses = snapshot.child("classes").children.mapNotNull { it.key?.toLongOrNull() }
+                val delTeachers = snapshot.child("teachers").children.mapNotNull { it.key?.toLongOrNull() }
+                val delExams = snapshot.child("exams").children.mapNotNull { it.key?.toLongOrNull() }
+                if (delClasses.isEmpty() && delTeachers.isEmpty() && delExams.isEmpty()) return
+
+                scope.launch {
+                    if (listenersPaused) return@launch
+                    try {
+                        syncMutex.withLock {
+                            val dao = currentDao()
+                            delClasses.forEach { dao.deleteClassById(it) }
+                            delTeachers.forEach { dao.deleteTeacherById(it) }
+                            delExams.forEach { dao.deleteExamById(it) }
+                            if (delTeachers.isNotEmpty()) {
+                                val remainingTeachers = dao.getAllTeachers().first()
+                                RoleGuard.syncActiveTeacherFromList(appContext, remainingTeachers)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Tombstone sync error: ${e.message}")
+                    }
                 }
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.w(TAG, "Tombstone listener cancelled: ${error.message}")
+            }
+        }
+        register(tombstoneRef, tombstoneListener)
+
+        listenList("classes", SchoolClass::class.java) { dao, classes ->
+            syncMutex.withLock {
+                classes.forEach { dao.insertClass(it) }
             }
         }
 
-        listenList("teachers", Teacher::class.java, allowEmpty = true) { dao, teachers ->
+        listenList("teachers", Teacher::class.java) { dao, teachers ->
             syncMutex.withLock {
-                if (teachers.isEmpty()) {
-                    dao.deleteAllTeachers()
-                } else {
-                    teachers.forEach { dao.insertTeacher(it) }
-                    dao.deleteTeachersNotIn(teachers.map { it.id })
-                }
-                RoleGuard.syncActiveTeacherFromList(appContext, teachers)
+                teachers.forEach { dao.insertTeacher(it) }
+                val allLocal = dao.getAllTeachers().first()
+                RoleGuard.syncActiveTeacherFromList(appContext, allLocal)
             }
         }
 
@@ -314,16 +388,11 @@ object FirebaseSyncManager {
             }
         }
 
-        listenList("exams", ExamDefinition::class.java, allowEmpty = true) { dao, exams ->
+        listenList("exams", ExamDefinition::class.java) { dao, exams ->
             syncMutex.withLock {
-                if (exams.isEmpty()) {
-                    dao.deleteAllExams()
-                } else {
-                    exams.forEach { dao.insertExam(it) }
-                    dao.deleteExamsNotIn(exams.map { it.id })
-                    if (cachedExamSubjects.isNotEmpty()) dao.insertExamSubjects(cachedExamSubjects)
-                    if (cachedExamSubjectComponents.isNotEmpty()) dao.insertExamSubjectComponents(cachedExamSubjectComponents)
-                }
+                exams.forEach { dao.insertExam(it) }
+                if (cachedExamSubjects.isNotEmpty()) dao.insertExamSubjects(cachedExamSubjects)
+                if (cachedExamSubjectComponents.isNotEmpty()) dao.insertExamSubjectComponents(cachedExamSubjectComponents)
             }
         }
 
@@ -399,7 +468,6 @@ object FirebaseSyncManager {
         register(profileRef, profileListener)
     }
 
-    // SAFE ADDITIVE MERGE: updates individual child paths so an older phone NEVER erases newer cloud records
     fun syncAllLocalToCloud(
         context: Context,
         scope: CoroutineScope,
@@ -463,7 +531,6 @@ object FirebaseSyncManager {
         }
     }
 
-    // FULL CLOUD REPLACE: called ONLY after an explicit Backup Restore so cloud matches the restored snapshot
     suspend fun replaceCloudWithLocalBackup(context: Context): Boolean = withContext(Dispatchers.IO) {
         try {
             val appContext = context.applicationContext
@@ -511,6 +578,7 @@ object FirebaseSyncManager {
                 "student_exam_summaries" to summaries.associateBy { it.id.toString() },
                 "fee_payments" to payments.associateBy { it.id.toString() },
                 "late_fee_rules" to rules.associateBy { it.id.toString() },
+                "deleted_ids" to null,
                 "school_profile" to profileMap
             )
 
@@ -539,25 +607,16 @@ object FirebaseSyncManager {
                             val dao = db.schoolDao()
 
                             val classes = snapshot.child("classes").children.mapNotNull { it.getValue(SchoolClass::class.java) }
-                            if (classes.isNotEmpty()) {
-                                classes.forEach { dao.insertClass(it) }
-                                dao.deleteClassesNotIn(classes.map { it.id })
-                            }
+                            classes.forEach { dao.insertClass(it) }
 
                             val teachers = snapshot.child("teachers").children.mapNotNull { it.getValue(Teacher::class.java) }
-                            if (teachers.isNotEmpty()) {
-                                teachers.forEach { dao.insertTeacher(it) }
-                                dao.deleteTeachersNotIn(teachers.map { it.id })
-                            }
+                            teachers.forEach { dao.insertTeacher(it) }
 
                             val students = snapshot.child("students").children.mapNotNull(::parseStudentSnapshot)
                             students.forEach { dao.insertStudent(it) }
 
                             val exams = snapshot.child("exams").children.mapNotNull { it.getValue(ExamDefinition::class.java) }
-                            if (exams.isNotEmpty()) {
-                                exams.forEach { dao.insertExam(it) }
-                                dao.deleteExamsNotIn(exams.map { it.id })
-                            }
+                            exams.forEach { dao.insertExam(it) }
 
                             val subjects = snapshot.child("exam_subjects").children.mapNotNull { it.getValue(ExamSubject::class.java) }
                             cachedExamSubjects = subjects
@@ -585,6 +644,14 @@ object FirebaseSyncManager {
                             val rules = snapshot.child("late_fee_rules").children.mapNotNull { it.getValue(LateFeeRule::class.java) }
                             if (rules.isNotEmpty()) dao.replaceAllLateFeeRules(rules)
 
+                            val tombstones = snapshot.child("deleted_ids")
+                            tombstones.child("classes").children.mapNotNull { it.key?.toLongOrNull() }
+                                .forEach { dao.deleteClassById(it) }
+                            tombstones.child("teachers").children.mapNotNull { it.key?.toLongOrNull() }
+                                .forEach { dao.deleteTeacherById(it) }
+                            tombstones.child("exams").children.mapNotNull { it.key?.toLongOrNull() }
+                                .forEach { dao.deleteExamById(it) }
+
                             val profileSnap = snapshot.child("school_profile")
                             if (profileSnap.exists()) {
                                 markCloudProfileSynced(appContext)
@@ -600,7 +667,7 @@ object FirebaseSyncManager {
                         }
 
                         withContext(Dispatchers.Main) {
-                            onComplete?.invoke(true, "Cloud records successfully synchronized to local database!")
+                            onComplete?.invoke(true, "Cloud records merged safely to local database!")
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Pull error: ${e.message}", e)
@@ -666,7 +733,11 @@ object FirebaseSyncManager {
     fun syncClass(cls: SchoolClass) {
         if (cls.id <= 0L) return
         try {
-            attachWriteLog(getDatabase().getReference("classes").child(cls.id.toString()).setValue(cls), "class:${cls.id}")
+            val updates = mapOf<String, Any?>(
+                "classes/${cls.id}" to cls,
+                "deleted_ids/classes/${cls.id}" to null
+            )
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "class:${cls.id}")
         } catch (e: Exception) {
             Log.e(TAG, "syncClass error: ${e.message}", e)
         }
@@ -675,7 +746,11 @@ object FirebaseSyncManager {
     fun syncTeacher(teacher: Teacher) {
         if (teacher.id <= 0L) return
         try {
-            attachWriteLog(getDatabase().getReference("teachers").child(teacher.id.toString()).setValue(teacher), "teacher:${teacher.id}")
+            val updates = mapOf<String, Any?>(
+                "teachers/${teacher.id}" to teacher,
+                "deleted_ids/teachers/${teacher.id}" to null
+            )
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "teacher:${teacher.id}")
         } catch (e: Exception) {
             Log.e(TAG, "syncTeacher error: ${e.message}", e)
         }
@@ -684,7 +759,11 @@ object FirebaseSyncManager {
     fun deleteTeacher(teacherId: Long) {
         if (teacherId <= 0L) return
         try {
-            attachWriteLog(getDatabase().getReference("teachers").child(teacherId.toString()).removeValue(), "del_teacher:$teacherId")
+            val updates = mapOf<String, Any?>(
+                "teachers/$teacherId" to null,
+                "deleted_ids/teachers/$teacherId" to System.currentTimeMillis()
+            )
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "del_teacher:$teacherId")
         } catch (e: Exception) {
             Log.e(TAG, "deleteTeacher error: ${e.message}", e)
         }
@@ -693,7 +772,11 @@ object FirebaseSyncManager {
     fun deleteClass(classId: Long) {
         if (classId <= 0L) return
         try {
-            attachWriteLog(getDatabase().getReference("classes").child(classId.toString()).removeValue(), "del_class:$classId")
+            val updates = mapOf<String, Any?>(
+                "classes/$classId" to null,
+                "deleted_ids/classes/$classId" to System.currentTimeMillis()
+            )
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "del_class:$classId")
         } catch (e: Exception) {
             Log.e(TAG, "deleteClass error: ${e.message}", e)
         }
@@ -702,7 +785,11 @@ object FirebaseSyncManager {
     fun syncExam(exam: ExamDefinition) {
         if (exam.id <= 0L) return
         try {
-            attachWriteLog(getDatabase().getReference("exams").child(exam.id.toString()).setValue(exam), "exam:${exam.id}")
+            val updates = mapOf<String, Any?>(
+                "exams/${exam.id}" to exam,
+                "deleted_ids/exams/${exam.id}" to null
+            )
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "exam:${exam.id}")
         } catch (e: Exception) {
             Log.e(TAG, "syncExam error: ${e.message}", e)
         }
@@ -711,7 +798,11 @@ object FirebaseSyncManager {
     fun deleteExam(examId: Long) {
         if (examId <= 0L) return
         try {
-            attachWriteLog(getDatabase().getReference("exams").child(examId.toString()).removeValue(), "del_exam:$examId")
+            val updates = mapOf<String, Any?>(
+                "exams/$examId" to null,
+                "deleted_ids/exams/$examId" to System.currentTimeMillis()
+            )
+            attachWriteLog(getDatabase().reference.updateChildren(updates), "del_exam:$examId")
         } catch (e: Exception) {
             Log.e(TAG, "deleteExam error: ${e.message}", e)
         }

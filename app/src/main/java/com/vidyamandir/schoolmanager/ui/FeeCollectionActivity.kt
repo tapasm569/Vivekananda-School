@@ -132,7 +132,14 @@ class FeeCollectionActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 if (!isUpdatingInputs) {
-                    userFineCharged = (s?.toString()?.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    val rawFine = (s?.toString()?.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    if (rawFine > calculatedLateFine + 0.01) {
+                        binding.etCustomFine.error = "Max ₹${String.format(Locale.US, "%.2f", calculatedLateFine)}"
+                        userFineCharged = calculatedLateFine
+                    } else {
+                        binding.etCustomFine.error = null
+                        userFineCharged = rawFine
+                    }
                     val totalBillable = calculatedBaseSum + userFineCharged
                     isUpdatingInputs = true
                     binding.etCashReceived.setText(String.format(Locale.US, "%.2f", totalBillable))
@@ -369,6 +376,15 @@ class FeeCollectionActivity : AppCompatActivity() {
             return
         }
 
+        if (userFineCharged > calculatedLateFine + 0.01) {
+            Toast.makeText(
+                this,
+                "Fine charged cannot exceed calculated late fee (₹${String.format(Locale.US, "%.2f", calculatedLateFine)})",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
         val totalBillable = calculatedBaseSum + userFineCharged
         if (userCashReceived > totalBillable + 0.01) {
             Toast.makeText(this, "Cash received exceeds total billable amount (₹$totalBillable)", Toast.LENGTH_SHORT).show()
@@ -430,48 +446,65 @@ class FeeCollectionActivity : AppCompatActivity() {
         binding.btnSubmitPayment.isEnabled = false
 
         lifecycleScope.launch {
+            var savedPayment: FeePayment? = null
             try {
-                val payment = FeePayment(
-                    id = paymentId,
-                    studentId = student.id,
-                    studentName = student.fullName,
-                    receiptNo = receipt,
-                    academicYear = currentlySelectedMonths.first().academicYear,
-                    paidMonths = paidMonthsString,
-                    baseAmount = cashForBase,
-                    lateFeeAmount = actualFinePaid,
-                    totalAmount = userCashReceived,
-                    paymentDate = System.currentTimeMillis(),
-                    waivedFineAmount = waivedFine,
-                    settledMonths = settledMonthsString,
-                    fineDetails = fineDetailsString,
-                    collectedBy = collectorName,
-                    isCancelled = false,
-                    cancelReason = "",
-                    cancelledAt = 0L
-                )
-
-                val (savedPayment, pdfFile) = withContext(Dispatchers.IO) {
-                    val id = db.schoolDao().recordPayment(payment)
-                    val persisted = payment.copy(id = id)
-                    FirebaseSyncManager.syncPayment(persisted)
-
-                    val file = PaymentReceiptPdf.create(
-                        this@FeeCollectionActivity, student, persisted
+                val persisted = withContext(Dispatchers.IO) {
+                    val dao = db.schoolDao()
+                    var uniqueReceipt = receipt
+                    while (dao.getPaymentByReceiptNo(uniqueReceipt) != null) {
+                        uniqueReceipt = IdGenerator.nextReceiptNo(this@FeeCollectionActivity)
+                    }
+                    val payment = FeePayment(
+                        id = paymentId,
+                        studentId = student.id,
+                        studentName = student.fullName,
+                        receiptNo = uniqueReceipt,
+                        academicYear = currentlySelectedMonths.first().academicYear,
+                        paidMonths = paidMonthsString,
+                        baseAmount = cashForBase,
+                        lateFeeAmount = actualFinePaid,
+                        totalAmount = userCashReceived,
+                        paymentDate = System.currentTimeMillis(),
+                        waivedFineAmount = waivedFine,
+                        settledMonths = settledMonthsString,
+                        fineDetails = fineDetailsString,
+                        collectedBy = collectorName,
+                        isCancelled = false,
+                        cancelReason = "",
+                        cancelledAt = 0L
                     )
-                    Pair(persisted, file)
+                    val id = dao.recordPayment(payment)
+                    val finalObj = payment.copy(id = id)
+                    FirebaseSyncManager.syncPayment(finalObj)
+                    finalObj
                 }
-
-                Toast.makeText(this@FeeCollectionActivity, "Payment saved. Receipt: $receipt", Toast.LENGTH_LONG).show()
-                showReceiptActions(pdfFile, receipt, student, savedPayment)
-
-                if (selectedStudent?.id == student.id) {
-                    loadStudentFeeMonths(student)
-                }
+                savedPayment = persisted
             } catch (e: Exception) {
-                Toast.makeText(this@FeeCollectionActivity, "Payment failed: ${e.message}", Toast.LENGTH_LONG).show()
-            } finally {
+                Toast.makeText(this@FeeCollectionActivity, "Payment could not be saved: ${e.message}", Toast.LENGTH_LONG).show()
                 binding.btnSubmitPayment.isEnabled = currentlySelectedMonths.isNotEmpty() && userCashReceived > 0.0
+                return@launch
+            }
+
+            currentlySelectedMonths = emptyList()
+            if (selectedStudent?.id == student.id) {
+                loadStudentFeeMonths(student)
+            }
+
+            val committed = savedPayment ?: return@launch
+            val pdfResult = withContext(Dispatchers.IO) {
+                runCatching { PaymentReceiptPdf.create(this@FeeCollectionActivity, student, committed) }
+            }
+
+            val pdfFile = pdfResult.getOrNull()
+            if (pdfFile != null) {
+                Toast.makeText(this@FeeCollectionActivity, "Payment saved. Receipt: ${committed.receiptNo}", Toast.LENGTH_LONG).show()
+                showReceiptActions(pdfFile, committed.receiptNo, student, committed)
+            } else {
+                Toast.makeText(
+                    this@FeeCollectionActivity,
+                    "Payment saved (${committed.receiptNo}), but receipt PDF could not be generated. Open Payment History to retry.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
