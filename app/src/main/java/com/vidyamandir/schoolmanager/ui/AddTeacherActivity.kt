@@ -1,5 +1,6 @@
 package com.vidyamandir.schoolmanager.ui
 
+import android.content.Context
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -11,6 +12,7 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Teacher
 import com.vidyamandir.schoolmanager.databinding.ActivityAddTeacherBinding
+import com.vidyamandir.schoolmanager.util.FirebaseAuthManager
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.IdGenerator
 import com.vidyamandir.schoolmanager.util.ImageHelper
@@ -96,8 +98,25 @@ class AddTeacherActivity : AppCompatActivity() {
         val phone = binding.etTeacherPhone.text?.toString()?.trim() ?: ""
         val password = binding.etTeacherPassword.text?.toString()?.trim() ?: ""
 
-        if (name.isEmpty() || phone.isEmpty() || password.length < 4) {
-            Toast.makeText(this, "Enter Name, Contact Number, and Password (min 4 chars)", Toast.LENGTH_SHORT).show()
+        val normPhone = FirebaseAuthManager.normalizePhoneDigits(phone)
+        if (name.isEmpty() || normPhone.length < 6) {
+            Toast.makeText(this, "Enter Teacher Name and a valid Phone Number", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (password.length < FirebaseAuthManager.MIN_CLOUD_PASSWORD_LEN) {
+            Toast.makeText(
+                this,
+                "Password must be at least ${FirebaseAuthManager.MIN_CLOUD_PASSWORD_LEN} characters for Cloud Auth",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val storedAdminPass = getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
+            .getString("admin_password", LoginActivity.DEFAULT_ADMIN_PASSWORD)
+        if (PasswordHelper.matches(password, storedAdminPass)) {
+            Toast.makeText(this, "Teacher password cannot match the Admin password.", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -107,48 +126,74 @@ class AddTeacherActivity : AppCompatActivity() {
             return
         }
 
-        val storedAdminPass = getSharedPreferences("vv_school_profile", android.content.Context.MODE_PRIVATE)
-            .getString("admin_password", LoginActivity.DEFAULT_ADMIN_PASSWORD)
-        if (PasswordHelper.matches(password, storedAdminPass)) {
-            Toast.makeText(this, "Teacher password cannot match the Admin password.", Toast.LENGTH_LONG).show()
-            return
-        }
+        binding.btnSaveTeacher.isEnabled = false
+        binding.btnSaveTeacher.text = "Creating Cloud Account..."
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            val duplicate = db.schoolDao().getAllTeachers().first().any {
-                PasswordHelper.matches(password, it.password)
-            }
-            if (duplicate) {
-                withContext(Dispatchers.Main) {
+        lifecycleScope.launch {
+            try {
+                val existingTeachers = withContext(Dispatchers.IO) {
+                    db.schoolDao().getAllTeachers().first()
+                }
+                val duplicatePhone = existingTeachers.any {
+                    FirebaseAuthManager.normalizePhoneDigits(it.phone) == normPhone
+                }
+                if (duplicatePhone) {
                     Toast.makeText(
                         this@AddTeacherActivity,
-                        "That password is already used by another teacher. Pick a unique password.",
+                        "A teacher with phone $phone already exists.",
                         Toast.LENGTH_LONG
                     ).show()
+                    return@launch
                 }
-                return@launch
-            }
 
-            val teacher = Teacher(
-                id = IdGenerator.nextId(this@AddTeacherActivity),
-                name = name,
-                phone = phone,
-                password = PasswordHelper.hash(password),
-                photoUri = base64PhotoData,
-                permissions = selectedPerms.joinToString(",")
-            )
-            val insertedId = db.schoolDao().insertTeacher(teacher)
-            val savedTeacher = teacher.copy(id = insertedId)
+                val permsCsv = selectedPerms.joinToString(",")
+                val teacherId = IdGenerator.nextId(this@AddTeacherActivity)
 
-            FirebaseSyncManager.syncTeacher(savedTeacher)
+                val provisioned = FirebaseAuthManager.provisionTeacherAccount(
+                    context = this@AddTeacherActivity,
+                    teacherId = teacherId,
+                    name = name,
+                    phone = phone,
+                    plainPassword = password,
+                    permissionsCsv = permsCsv,
+                    revision = 1
+                )
 
-            withContext(Dispatchers.Main) {
+                val now = System.currentTimeMillis()
+                val teacher = Teacher(
+                    id = teacherId,
+                    name = name,
+                    phone = phone,
+                    password = PasswordHelper.hash(password),
+                    photoUri = base64PhotoData,
+                    permissions = permsCsv,
+                    authUid = provisioned.uid,
+                    authEmail = provisioned.email,
+                    authRevision = provisioned.revision,
+                    updatedAt = now
+                )
+
+                withContext(Dispatchers.IO) {
+                    val insertedId = db.schoolDao().insertTeacher(teacher)
+                    val savedTeacher = teacher.copy(id = insertedId)
+                    FirebaseSyncManager.syncTeacher(savedTeacher)
+                }
+
                 Toast.makeText(
                     this@AddTeacherActivity,
-                    "Teacher registered with ${selectedPerms.size} allowed option(s)!",
+                    "Teacher registered with Cloud Auth & ${selectedPerms.size} allowed option(s)!",
                     Toast.LENGTH_SHORT
                 ).show()
                 finish()
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@AddTeacherActivity,
+                    "Could not create teacher account: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                binding.btnSaveTeacher.isEnabled = true
+                binding.btnSaveTeacher.text = "Save Teacher Account"
             }
         }
     }

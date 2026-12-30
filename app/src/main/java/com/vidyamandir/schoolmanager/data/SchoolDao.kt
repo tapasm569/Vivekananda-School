@@ -60,6 +60,9 @@ interface SchoolDao {
     @Query("SELECT * FROM classes ORDER BY id ASC")
     fun getAllClasses(): Flow<List<SchoolClass>>
 
+    @Query("SELECT * FROM classes ORDER BY id ASC")
+    suspend fun getAllClassesList(): List<SchoolClass>
+
     @Query("SELECT * FROM classes WHERE className = :name LIMIT 1")
     suspend fun getClassByName(name: String): SchoolClass?
 
@@ -84,6 +87,9 @@ interface SchoolDao {
 
     @Query("SELECT * FROM teachers ORDER BY name ASC")
     fun getAllTeachers(): Flow<List<Teacher>>
+
+    @Query("SELECT * FROM teachers ORDER BY name ASC")
+    suspend fun getAllTeachersList(): List<Teacher>
 
     @Query("SELECT * FROM teachers WHERE password = :pass LIMIT 1")
     suspend fun getTeacherByPassword(pass: String): Teacher?
@@ -412,6 +418,9 @@ interface SchoolDao {
 
     @Query("SELECT * FROM fee_payments ORDER BY paymentDate DESC")
     fun getAllPayments(): Flow<List<FeePayment>>
+
+    @Query("SELECT * FROM fee_payments ORDER BY paymentDate DESC")
+    suspend fun getAllPaymentsList(): List<FeePayment>
 
     @Query("SELECT * FROM fee_payments WHERE studentId = :studentId ORDER BY paymentDate DESC")
     fun getAllStudentPayments(studentId: Long): Flow<List<FeePayment>>

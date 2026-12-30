@@ -18,7 +18,9 @@ data class SchoolClass(
     val hasSections: Boolean = false,
     val sections: String = "",
     @ColumnInfo(defaultValue = "''")
-    val subjects: String = ""
+    val subjects: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 ) {
     @Exclude
     fun getDisplayUnits(): List<Pair<String, String>> {
@@ -41,7 +43,15 @@ data class Teacher(
     val password: String = "",
     val photoUri: String? = null,
     @ColumnInfo(defaultValue = "'PUBLISH_RESULT'")
-    val permissions: String = "PUBLISH_RESULT"
+    val permissions: String = "PUBLISH_RESULT",
+    @ColumnInfo(defaultValue = "''")
+    val authUid: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val authEmail: String = "",
+    @ColumnInfo(defaultValue = "1")
+    val authRevision: Int = 1,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 )
 
 @IgnoreExtraProperties
@@ -64,7 +74,9 @@ data class Student(
     val monthlyFee: Double = 0.0,
     @get:PropertyName("isActive")
     @field:PropertyName("isActive")
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 ) {
     @get:Exclude
     val displayClass: String
@@ -78,7 +90,9 @@ data class ExamDefinition(
     val examName: String = "",
     val targetClass: String = "",
     val examDate: String = "",
-    val academicYear: Int = 2026
+    val academicYear: Int = 2026,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 )
 
 @IgnoreExtraProperties
@@ -126,7 +140,9 @@ data class ExamSubject(
     @ColumnInfo(defaultValue = "'Written'")
     val term3WrittenLabel: String = "Written",
     @ColumnInfo(defaultValue = "'Oral/Practical'")
-    val term3OralLabel: String = "Oral/Practical"
+    val term3OralLabel: String = "Oral/Practical",
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 )
 
 @IgnoreExtraProperties
@@ -164,7 +180,9 @@ data class ExamResult(
     @ColumnInfo(defaultValue = "0")
     val term3WrittenMarks: Int = 0,
     @ColumnInfo(defaultValue = "0")
-    val term3OralMarks: Int = 0
+    val term3OralMarks: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 ) {
     @get:Exclude
     val term3Total: Int get() = term3WrittenMarks + term3OralMarks
@@ -199,7 +217,9 @@ data class StudentExamSummary(
     val attendance: String = "Regular",
     val character: String = "Good",
     val positionInClass: String = "",
-    val remarks: String = ""
+    val remarks: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 )
 
 @IgnoreExtraProperties
@@ -275,7 +295,9 @@ data class FeePayment(
     @ColumnInfo(defaultValue = "''")
     val cancelReason: String = "",
     @ColumnInfo(defaultValue = "0")
-    val cancelledAt: Long = 0L
+    val cancelledAt: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 )
 
 @IgnoreExtraProperties
@@ -284,5 +306,7 @@ data class LateFeeRule(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val dayFrom: Int = 0,
     val dayTo: Int = 0,
-    val fineAmount: Double = 0.0
+    val fineAmount: Double = 0.0,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 )

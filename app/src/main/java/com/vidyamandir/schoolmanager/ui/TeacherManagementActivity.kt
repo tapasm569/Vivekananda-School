@@ -1,5 +1,6 @@
 package com.vidyamandir.schoolmanager.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
@@ -17,12 +18,12 @@ import com.vidyamandir.schoolmanager.data.AppDatabase
 import com.vidyamandir.schoolmanager.data.Teacher
 import com.vidyamandir.schoolmanager.databinding.ActivityTeacherManagementBinding
 import com.vidyamandir.schoolmanager.databinding.ItemTeacherCardBinding
+import com.vidyamandir.schoolmanager.util.FirebaseAuthManager
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.ImageHelper
 import com.vidyamandir.schoolmanager.util.PasswordHelper
 import com.vidyamandir.schoolmanager.util.RoleGuard
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -76,15 +77,27 @@ class TeacherManagementActivity : AppCompatActivity() {
                     .filter { checked[it] }
                     .map { options[it].key }
 
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val updated = teacher.copy(permissions = selectedKeys.joinToString(","))
-                    db.schoolDao().updateTeacher(updated)
-                    FirebaseSyncManager.syncTeacher(updated)
-                    withContext(Dispatchers.Main) {
+                lifecycleScope.launch {
+                    try {
+                        val updated = teacher.copy(
+                            permissions = selectedKeys.joinToString(","),
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        withContext(Dispatchers.IO) {
+                            db.schoolDao().updateTeacher(updated)
+                            FirebaseSyncManager.syncTeacher(updated)
+                            FirebaseAuthManager.syncTeacherRoleInCloud(updated)
+                        }
                         Toast.makeText(
                             this@TeacherManagementActivity,
-                            "Updated ${teacher.name}'s access (${selectedKeys.size} option(s))!",
+                            "Updated ${teacher.name}'s server & app access (${selectedKeys.size} option(s))!",
                             Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this@TeacherManagementActivity,
+                            "Role update failed: ${e.message}",
+                            Toast.LENGTH_LONG
                         ).show()
                     }
                 }
@@ -94,7 +107,7 @@ class TeacherManagementActivity : AppCompatActivity() {
 
     private fun showResetPasswordDialog(teacher: Teacher) {
         val input = EditText(this).apply {
-            hint = "Enter new password (min 4 chars)"
+            hint = "Enter new password (min 6 chars)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
         }
@@ -106,41 +119,69 @@ class TeacherManagementActivity : AppCompatActivity() {
             ))
         }
 
+        val title = if (teacher.authUid.isBlank()) {
+            "Activate Cloud Auth — ${teacher.name}"
+        } else {
+            "Reset Password — ${teacher.name}"
+        }
+
         AlertDialog.Builder(this)
-            .setTitle("Reset Password — ${teacher.name}")
+            .setTitle(title)
             .setView(box)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Update") { _, _ ->
                 val newPass = input.text?.toString()?.trim().orEmpty()
-                if (newPass.length < 4) {
-                    Toast.makeText(this, "Password must be at least 4 characters", Toast.LENGTH_SHORT).show()
+                if (newPass.length < FirebaseAuthManager.MIN_CLOUD_PASSWORD_LEN) {
+                    Toast.makeText(
+                        this,
+                        "Password must be at least ${FirebaseAuthManager.MIN_CLOUD_PASSWORD_LEN} characters",
+                        Toast.LENGTH_SHORT
+                    ).show()
                     return@setPositiveButton
                 }
-                val storedAdminPass = getSharedPreferences("vv_school_profile", android.content.Context.MODE_PRIVATE)
+                val storedAdminPass = getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
                     .getString("admin_password", LoginActivity.DEFAULT_ADMIN_PASSWORD)
                 if (PasswordHelper.matches(newPass, storedAdminPass)) {
                     Toast.makeText(this, "Teacher password cannot match the Admin password.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val conflict = db.schoolDao().getAllTeachers().first().any {
-                        it.id != teacher.id && PasswordHelper.matches(newPass, it.password)
-                    }
-                    if (conflict) {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                this@TeacherManagementActivity,
-                                "Another teacher already uses this password. Choose a unique password.",
-                                Toast.LENGTH_LONG
-                            ).show()
+
+                lifecycleScope.launch {
+                    try {
+                        val nextRev = (teacher.authRevision.coerceAtLeast(1)) + 1
+                        val provisioned = FirebaseAuthManager.provisionTeacherAccount(
+                            context = this@TeacherManagementActivity,
+                            teacherId = teacher.id,
+                            name = teacher.name,
+                            phone = teacher.phone,
+                            plainPassword = newPass,
+                            permissionsCsv = teacher.permissions,
+                            revision = nextRev,
+                            oldAuthUid = teacher.authUid,
+                            oldPhone = teacher.phone
+                        )
+                        val updated = teacher.copy(
+                            password = PasswordHelper.hash(newPass),
+                            authUid = provisioned.uid,
+                            authEmail = provisioned.email,
+                            authRevision = provisioned.revision,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        withContext(Dispatchers.IO) {
+                            db.schoolDao().updateTeacher(updated)
+                            FirebaseSyncManager.syncTeacher(updated)
                         }
-                        return@launch
-                    }
-                    val updated = teacher.copy(password = PasswordHelper.hash(newPass))
-                    db.schoolDao().updateTeacher(updated)
-                    FirebaseSyncManager.syncTeacher(updated)
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(this@TeacherManagementActivity, "Password updated & synced!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            this@TeacherManagementActivity,
+                            "Cloud password updated & old sessions revoked!",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this@TeacherManagementActivity,
+                            "Reset failed: ${e.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
             }
@@ -150,14 +191,19 @@ class TeacherManagementActivity : AppCompatActivity() {
     private fun confirmDeleteTeacher(teacher: Teacher) {
         AlertDialog.Builder(this)
             .setTitle("Delete ${teacher.name}?")
-            .setMessage("This will revoke portal access for ${teacher.name} across all devices. Continue?")
+            .setMessage("This will immediately revoke server & app access for ${teacher.name} across all devices. Continue?")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete") { _, _ ->
-                lifecycleScope.launch(Dispatchers.IO) {
-                    db.schoolDao().deleteTeacher(teacher)
-                    FirebaseSyncManager.deleteTeacher(teacher.id)
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(this@TeacherManagementActivity, "${teacher.name} removed", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            FirebaseAuthManager.revokeTeacherInCloud(teacher)
+                            db.schoolDao().deleteTeacher(teacher)
+                            FirebaseSyncManager.deleteTeacher(teacher.id)
+                        }
+                        Toast.makeText(this@TeacherManagementActivity, "${teacher.name} removed & revoked", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this@TeacherManagementActivity, "Delete failed: ${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -182,7 +228,12 @@ class TeacherManagementActivity : AppCompatActivity() {
             val t = list[position]
             holder.binding.tvTeacherName.text = t.name
             holder.binding.tvTeacherPhone.text = "📞 ${t.phone}"
-            holder.binding.tvTeacherPassword.text = RoleGuard.formatPermissionsSummary(t.permissions)
+            val summary = RoleGuard.formatPermissionsSummary(t.permissions)
+            holder.binding.tvTeacherPassword.text = if (t.authUid.isBlank()) {
+                "$summary • ⚠ Tap Reset Pass to enable Cloud Auth"
+            } else {
+                summary
+            }
 
             ImageHelper.loadProfilePhoto(
                 t.photoUri,

@@ -163,7 +163,8 @@ class ClassManagementActivity : AppCompatActivity() {
                     monthlyFee = fee,
                     hasSections = hasSections,
                     sections = sections,
-                    subjects = subjects
+                    subjects = subjects,
+                    updatedAt = System.currentTimeMillis()
                 )
 
                 val renamedStudents = mutableListOf<com.vidyamandir.schoolmanager.data.Student>()
@@ -248,7 +249,7 @@ class ClassManagementActivity : AppCompatActivity() {
                                         FirebaseSyncManager.syncPayment(locked)
                                     }
                                 }
-                                val updatedSt = st.copy(monthlyFee = newFee)
+                                val updatedSt = st.copy(monthlyFee = newFee, updatedAt = System.currentTimeMillis())
                                 dao.updateStudent(updatedSt)
                                 FirebaseSyncManager.syncStudent(updatedSt)
                             }

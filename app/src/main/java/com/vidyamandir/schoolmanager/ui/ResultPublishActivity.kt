@@ -600,7 +600,8 @@ class ResultPublishActivity : AppCompatActivity() {
                             term1Marks = t1,
                             term2Marks = t2,
                             term3WrittenMarks = t3w,
-                            term3OralMarks = t3o
+                            term3OralMarks = t3o,
+                            updatedAt = System.currentTimeMillis()
                         )
 
                         val savedId = if (existing != null && !createNewRevision) {
@@ -623,7 +624,8 @@ class ResultPublishActivity : AppCompatActivity() {
                             attendance = attendance,
                             character = character,
                             positionInClass = position,
-                            remarks = remarks
+                            remarks = remarks,
+                            updatedAt = System.currentTimeMillis()
                         )
                         val savedSummaryId = dao.insertStudentExamSummary(summaryObj)
                         savedSummaryForSync = summaryObj.copy(id = savedSummaryId)

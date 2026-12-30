@@ -471,7 +471,8 @@ class FeeCollectionActivity : AppCompatActivity() {
                         collectedBy = collectorName,
                         isCancelled = false,
                         cancelReason = "",
-                        cancelledAt = 0L
+                        cancelledAt = 0L,
+                        updatedAt = System.currentTimeMillis()
                     )
                     val id = dao.recordPayment(payment)
                     val finalObj = payment.copy(id = id)

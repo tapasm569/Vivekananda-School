@@ -107,6 +107,25 @@ object RoleGuard {
         }
     }
 
+
+    fun clearSession(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    fun updateTeacherPermissionsFromServer(
+        context: Context,
+        teacherId: Long,
+        teacherName: String,
+        permissionsCsv: String
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_ROLE, ROLE_TEACHER)
+            .putLong(KEY_TEACHER_ID, teacherId)
+            .putString(KEY_TEACHER_NAME, teacherName)
+            .putString(KEY_PERMISSIONS, permissionsCsv)
+            .apply()
+    }
+
     fun getRole(context: Context): String? =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_ROLE, null)

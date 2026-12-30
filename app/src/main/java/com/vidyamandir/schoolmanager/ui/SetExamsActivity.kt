@@ -315,7 +315,8 @@ class SetExamsActivity : AppCompatActivity() {
                                 examName = examName,
                                 targetClass = selectedClass,
                                 examDate = examDate,
-                                academicYear = academicYear
+                                academicYear = academicYear,
+                                updatedAt = System.currentTimeMillis()
                             )
                             val newId = dao.insertExam(newExam)
                             newExam.copy(id = newId)
@@ -348,7 +349,8 @@ class SetExamsActivity : AppCompatActivity() {
                                 hasTerm3Oral = item.hasTerm3Oral,
                                 maxTerm3Oral = if (item.hasTerm3Oral) item.maxTerm3Oral else 0,
                                 term3WrittenLabel = wLabel,
-                                term3OralLabel = oLabel
+                                term3OralLabel = oLabel,
+                                updatedAt = System.currentTimeMillis()
                             )
                         }
 

@@ -10,15 +10,12 @@ import androidx.lifecycle.lifecycleScope
 import com.vidyamandir.schoolmanager.MainActivity
 import com.vidyamandir.schoolmanager.R
 import com.vidyamandir.schoolmanager.data.AppDatabase
-import com.vidyamandir.schoolmanager.data.Teacher
 import com.vidyamandir.schoolmanager.databinding.ActivityLoginBinding
+import com.vidyamandir.schoolmanager.util.FirebaseAuthManager
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.PasswordHelper
 import com.vidyamandir.schoolmanager.util.RoleGuard
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class LoginActivity : AppCompatActivity() {
 
@@ -34,10 +31,15 @@ class LoginActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (RoleGuard.isAdmin(this) || RoleGuard.isTeacher(this)) {
+        if ((RoleGuard.isAdmin(this) || RoleGuard.isTeacher(this)) &&
+            FirebaseAuthManager.hasVerifiedCloudSession()
+        ) {
             startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
+        } else if (RoleGuard.isAdmin(this) || RoleGuard.isTeacher(this)) {
+            RoleGuard.clearSession(this)
+            FirebaseAuthManager.signOut()
         }
 
         binding = ActivityLoginBinding.inflate(layoutInflater)
@@ -45,6 +47,8 @@ class LoginActivity : AppCompatActivity() {
 
         db = AppDatabase.getDatabase(this, lifecycleScope)
         FirebaseSyncManager.init(this)
+
+        binding.tilAccountId.hint = "Teacher Registered Phone Number"
 
         binding.chipGroupLoginRole.setOnCheckedStateChangeListener { _, checkedIds ->
             loginAsTeacher = (checkedIds.firstOrNull() == R.id.chipRoleTeacher)
@@ -58,44 +62,15 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkAdminPassword(inputPassword: String): Boolean {
+    private fun localLegacyAdminPasswordMatches(inputPassword: String): Boolean {
         val stored = getSharedPreferences("vv_school_profile", Context.MODE_PRIVATE)
             .getString("admin_password", DEFAULT_ADMIN_PASSWORD)
         return PasswordHelper.matches(inputPassword, stored)
     }
 
-    private suspend fun findMatchingTeacher(accountId: String, inputPassword: String): Teacher? {
-        val cleanId = accountId.trim()
-        val idDigits = cleanId.filter { it.isDigit() }
-        return db.schoolDao().getAllTeachers().first().firstOrNull { teacher ->
-            val phoneDigits = teacher.phone.filter { it.isDigit() }
-            val matchesPhone = idDigits.length >= 6 && (
-                phoneDigits == idDigits ||
-                    phoneDigits.endsWith(idDigits) ||
-                    (idDigits.endsWith(phoneDigits) && phoneDigits.length >= 6)
-                )
-            val matchesName = teacher.name.trim().equals(cleanId, ignoreCase = true)
-            (matchesPhone || matchesName) && PasswordHelper.matches(inputPassword, teacher.password)
-        }
-    }
-
-    private fun completeAdminLogin() {
-        RoleGuard.saveAdminSession(this)
-        Toast.makeText(this, "Logged in as Administrator", Toast.LENGTH_SHORT).show()
-        startActivity(Intent(this, MainActivity::class.java))
-        finish()
-    }
-
-    private fun completeTeacherLogin(teacher: Teacher) {
-        RoleGuard.saveTeacherSession(this, teacher)
-        Toast.makeText(this, "Welcome Teacher ${teacher.name}!", Toast.LENGTH_SHORT).show()
-        startActivity(Intent(this, MainActivity::class.java))
-        finish()
-    }
-
     private fun authenticate() {
         val inputCode = binding.etSchoolCode.text?.toString()?.trim() ?: ""
-        val inputAccountId = binding.etAccountId.text?.toString()?.trim() ?: ""
+        val inputPhone = binding.etAccountId.text?.toString()?.trim() ?: ""
         val inputPassword = binding.etPassword.text?.toString()?.trim() ?: ""
 
         if (!inputCode.equals(SCHOOL_CODE, ignoreCase = true)) {
@@ -104,8 +79,8 @@ class LoginActivity : AppCompatActivity() {
         }
         binding.tilSchoolCode.error = null
 
-        if (loginAsTeacher && inputAccountId.isEmpty()) {
-            binding.tilAccountId.error = "Enter your registered phone number or name"
+        if (loginAsTeacher && inputPhone.filter { it.isDigit() }.length < 6) {
+            binding.tilAccountId.error = "Enter your registered Teacher phone number"
             return
         }
         binding.tilAccountId.error = null
@@ -116,52 +91,47 @@ class LoginActivity : AppCompatActivity() {
         }
         binding.tilPassword.error = null
         binding.btnLogin.isEnabled = false
-        binding.btnLogin.text = "Signing In..."
+        binding.btnLogin.text = "Verifying with Cloud..."
 
         lifecycleScope.launch {
             try {
-                if (!FirebaseSyncManager.isCloudProfileSynced(this@LoginActivity)) {
-                    val synced = FirebaseSyncManager.refreshAuthData(this@LoginActivity)
-                    if (!synced) {
-                        Toast.makeText(
-                            this@LoginActivity,
-                            "Internet connection required on first login to verify school credentials.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        return@launch
-                    }
-                }
-
                 if (!loginAsTeacher) {
-                    if (checkAdminPassword(inputPassword)) {
-                        completeAdminLogin()
-                        return@launch
+                    val outcome = FirebaseAuthManager.signInAdmin(
+                        context = this@LoginActivity,
+                        password = inputPassword,
+                        localLegacyAdminPasswordMatches = localLegacyAdminPasswordMatches(inputPassword)
+                    )
+                    if (outcome.success) {
+                        RoleGuard.saveAdminSession(this@LoginActivity)
+                        FirebaseSyncManager.restartListenersForCurrentUser(this@LoginActivity)
+                        Toast.makeText(this@LoginActivity, outcome.message, Toast.LENGTH_SHORT).show()
+                        startActivity(Intent(this@LoginActivity, MainActivity::class.java))
+                        finish()
+                    } else {
+                        binding.tilPassword.error = outcome.message
+                        Toast.makeText(this@LoginActivity, outcome.message, Toast.LENGTH_LONG).show()
                     }
-                    FirebaseSyncManager.refreshAuthData(this@LoginActivity)
-                    if (checkAdminPassword(inputPassword)) {
-                        completeAdminLogin()
-                        return@launch
-                    }
-                    binding.tilPassword.error = "Incorrect Admin Password"
-                    Toast.makeText(this@LoginActivity, "Admin Authentication Failed", Toast.LENGTH_SHORT).show()
                 } else {
-                    val localTeacher = withContext(Dispatchers.IO) {
-                        findMatchingTeacher(inputAccountId, inputPassword)
+                    val outcome = FirebaseAuthManager.signInTeacher(
+                        context = this@LoginActivity,
+                        phoneInput = inputPhone,
+                        password = inputPassword
+                    )
+                    if (outcome.success) {
+                        RoleGuard.updateTeacherPermissionsFromServer(
+                            context = this@LoginActivity,
+                            teacherId = outcome.teacherId,
+                            teacherName = outcome.teacherName,
+                            permissionsCsv = outcome.permissionsCsv
+                        )
+                        FirebaseSyncManager.restartListenersForCurrentUser(this@LoginActivity)
+                        Toast.makeText(this@LoginActivity, outcome.message, Toast.LENGTH_SHORT).show()
+                        startActivity(Intent(this@LoginActivity, MainActivity::class.java))
+                        finish()
+                    } else {
+                        binding.tilPassword.error = outcome.message
+                        Toast.makeText(this@LoginActivity, outcome.message, Toast.LENGTH_LONG).show()
                     }
-                    if (localTeacher != null) {
-                        completeTeacherLogin(localTeacher)
-                        return@launch
-                    }
-                    FirebaseSyncManager.refreshAuthData(this@LoginActivity)
-                    val syncedTeacher = withContext(Dispatchers.IO) {
-                        findMatchingTeacher(inputAccountId, inputPassword)
-                    }
-                    if (syncedTeacher != null) {
-                        completeTeacherLogin(syncedTeacher)
-                        return@launch
-                    }
-                    binding.tilPassword.error = "Invalid Teacher phone/name or password"
-                    Toast.makeText(this@LoginActivity, "Teacher Authentication Failed", Toast.LENGTH_SHORT).show()
                 }
             } finally {
                 binding.btnLogin.isEnabled = true

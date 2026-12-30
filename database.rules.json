@@ -1,0 +1,99 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "auth_lookup": {
+      ".read": false,
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      "$phoneHash": {
+        ".read": true
+      }
+    },
+
+    "user_roles": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      "$uid": {
+        ".read": "auth != null && (auth.uid == $uid || (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true))",
+        ".write": "auth != null && ((root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true) || (!root.child('user_roles').exists() && auth.uid == $uid && auth.token.firebase.sign_in_provider == 'password' && newData.child('role').val() == 'ADMIN' && newData.child('active').val() == true))"
+      }
+    },
+
+    "school_profile": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true"
+    },
+
+    "teachers": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true"
+    },
+
+    "classes": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('CLASSES').val() == true)"
+    },
+
+    "students": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('STUDENTS').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('CLASSES').val() == true)"
+    },
+
+    "fee_payments": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('COLLECT_FEE').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('DUES_PAID').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('TRACK_PAYMENT').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('STUDENTS').val() == true)",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      "$paymentId": {
+        ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && ((!data.exists() && newData.child('isCancelled').val() != true && root.child('user_roles').child(auth.uid).child('permissions').child('COLLECT_FEE').val() == true) || (data.exists() && data.child('isCancelled').val() == newData.child('isCancelled').val() && (root.child('user_roles').child(auth.uid).child('permissions').child('STUDENTS').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('CLASSES').val() == true)))"
+      }
+    },
+
+    "late_fee_rules": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true"
+    },
+
+    "exams": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('SET_EXAMS').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('CLASSES').val() == true)"
+    },
+
+    "exam_subjects": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('SET_EXAMS').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('PUBLISH_RESULT').val() == true)"
+    },
+
+    "exam_subject_components": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('SET_EXAMS').val() == true)"
+    },
+
+    "exam_results": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      "$resultId": {
+        ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('permissions').child('APPROVE_MARKSHEET').val() == true || (root.child('user_roles').child(auth.uid).child('permissions').child('PUBLISH_RESULT').val() == true && newData.child('approvalStatus').val() == 'PENDING' && (!data.exists() || data.child('approvalStatus').val() != 'APPROVED')))"
+      }
+    },
+
+    "exam_result_components": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('APPROVE_MARKSHEET').val() == true || root.child('user_roles').child(auth.uid).child('permissions').child('PUBLISH_RESULT').val() == true)"
+    },
+
+    "student_exam_summaries": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('APPROVE_MARKSHEET').val() == true)"
+    },
+
+    "deleted_ids": {
+      ".read": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      ".write": "auth != null && root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' && root.child('user_roles').child(auth.uid).child('active').val() == true",
+      "classes": {
+        ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('CLASSES').val() == true)"
+      },
+      "exams": {
+        ".write": "auth != null && root.child('user_roles').child(auth.uid).child('active').val() == true && (root.child('user_roles').child(auth.uid).child('role').val() == 'ADMIN' || root.child('user_roles').child(auth.uid).child('permissions').child('SET_EXAMS').val() == true)"
+      }
+    }
+  }
+}

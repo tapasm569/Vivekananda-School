@@ -207,7 +207,8 @@ class AddStudentActivity : AppCompatActivity() {
                 photoUri = base64PhotoData,
                 admissionMonth = selectedAdmissionMonth,
                 admissionYear = selectedAdmissionYear,
-                monthlyFee = matchedUnit.fee
+                monthlyFee = matchedUnit.fee,
+                updatedAt = System.currentTimeMillis()
             )
 
             val insertedId = db.schoolDao().insertStudent(student)

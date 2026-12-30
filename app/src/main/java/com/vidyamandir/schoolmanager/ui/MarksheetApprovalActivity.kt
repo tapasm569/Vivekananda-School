@@ -67,8 +67,9 @@ class MarksheetApprovalActivity : AppCompatActivity() {
                 binding.rvStudents.adapter = ApprovalAdapter(pendingList, studentMap) { result, newStatus ->
                     lifecycleScope.launch(Dispatchers.IO) {
                         db.schoolDao().updateMarksheetStatus(result.id, newStatus)
-                        val updated = db.schoolDao().getExamResultById(result.id)
-                            ?: result.copy(approvalStatus = newStatus)
+                        val updated = (db.schoolDao().getExamResultById(result.id) ?: result)
+                            .copy(approvalStatus = newStatus, updatedAt = System.currentTimeMillis())
+                        db.schoolDao().updateExamResult(updated)
                         FirebaseSyncManager.syncExamResult(updated)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(

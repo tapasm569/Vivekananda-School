@@ -181,7 +181,7 @@ object FeeCalculator {
 
         val latest = active.maxByOrNull { it.paymentDate } ?: return null
         val merged = (parseSettledPeriodKeys(listOf(latest)) + newlySettled).sorted().joinToString(",")
-        return latest.copy(settledMonths = merged)
+        return latest.copy(settledMonths = merged, updatedAt = System.currentTimeMillis())
     }
 
     fun calculateDueMonthsWithLedger(

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import com.vidyamandir.schoolmanager.util.ResultPdfGenerator
 import com.vidyamandir.schoolmanager.util.SchoolDataBackup
 import com.vidyamandir.schoolmanager.util.AppUpdateChecker
+import com.vidyamandir.schoolmanager.util.FirebaseAuthManager
 import com.vidyamandir.schoolmanager.util.FirebaseSyncManager
 import com.vidyamandir.schoolmanager.util.PasswordHelper
 import com.vidyamandir.schoolmanager.util.RoleGuard
@@ -79,6 +80,15 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!RoleGuard.requireLoggedIn(this)) return
+        if (!FirebaseAuthManager.hasVerifiedCloudSession()) {
+            RoleGuard.clearSession(this)
+            FirebaseAuthManager.signOut()
+            startActivity(Intent(this, LoginActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            })
+            finish()
+            return
+        }
 
         FirebaseSyncManager.init(this)
 
@@ -139,10 +149,17 @@ class MainActivity : AppCompatActivity() {
                     p1 == LoginActivity.DEFAULT_ADMIN_PASSWORD -> pass1.error = "Choose a password different from default"
                     p1 != p2 -> pass2.error = "Passwords do not match"
                     else -> {
-                        prefs.edit().putString("admin_password", PasswordHelper.hash(p1)).apply()
-                        FirebaseSyncManager.syncSchoolProfile(this@MainActivity)
-                        Toast.makeText(this@MainActivity, "Admin password updated & synced!", Toast.LENGTH_SHORT).show()
-                        dlg.dismiss()
+                        lifecycleScope.launch {
+                            val (ok, msg) = FirebaseAuthManager.updateAdminPasswordInFirebase(p1, LoginActivity.DEFAULT_ADMIN_PASSWORD)
+                            if (!ok) {
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                                return@launch
+                            }
+                            prefs.edit().putString("admin_password", PasswordHelper.hash(p1)).apply()
+                            FirebaseSyncManager.syncSchoolProfile(this@MainActivity)
+                            Toast.makeText(this@MainActivity, "Admin password updated in Firebase Auth & synced!", Toast.LENGTH_SHORT).show()
+                            dlg.dismiss()
+                        }
                     }
                 }
             }
@@ -620,9 +637,9 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     if (newPassword.isNotEmpty() &&
-                        newPassword.length < 4
+                        newPassword.length < FirebaseAuthManager.MIN_CLOUD_PASSWORD_LEN
                     ) {
-                        password.error = "Use at least 4 characters"
+                        password.error = "Use at least ${FirebaseAuthManager.MIN_CLOUD_PASSWORD_LEN} characters"
                         return@setOnClickListener
                     }
 
@@ -642,21 +659,26 @@ class MainActivity : AppCompatActivity() {
                         )
 
                     if (newPassword.isNotEmpty()) {
-                        editor.putString("admin_password", PasswordHelper.hash(newPassword))
+                        lifecycleScope.launch {
+                            val (ok, msg) = FirebaseAuthManager.updateAdminPasswordInFirebase(newPassword)
+                            if (!ok) {
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                                return@launch
+                            }
+                            editor.putString("admin_password", PasswordHelper.hash(newPassword))
+                            editor.apply()
+                            FirebaseSyncManager.syncSchoolProfile(this@MainActivity)
+                            updateToolbarSchoolName()
+                            Toast.makeText(this@MainActivity, "School profile & Cloud Admin password updated!", Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        }
+                    } else {
+                        editor.apply()
+                        FirebaseSyncManager.syncSchoolProfile(this)
+                        updateToolbarSchoolName()
+                        Toast.makeText(this, "School profile updated successfully", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
                     }
-
-                    editor.apply()
-                    FirebaseSyncManager.syncSchoolProfile(this)
-
-                    updateToolbarSchoolName()
-
-                    Toast.makeText(
-                        this,
-                        "School profile updated successfully",
-                        Toast.LENGTH_SHORT
-                    ).show()
-
-                    dialog.dismiss()
                 }
         }
 
@@ -1283,12 +1305,9 @@ private fun showExamSelection(
     }
 
     private fun logout() {
-        val prefs = getSharedPreferences(
-            "vv_auth_session",
-            Context.MODE_PRIVATE
-        )
-
-        prefs.edit().clear().apply()
+        FirebaseSyncManager.pauseRealtimeListeners()
+        FirebaseAuthManager.signOut()
+        RoleGuard.clearSession(this)
 
         val intent = Intent(this, LoginActivity::class.java)
         intent.flags =

@@ -42,7 +42,7 @@ class StudentProfileActivity : AppCompatActivity() {
             val base64 = ImageHelper.convertUriToBase64(this, it)
             if (base64 != null) {
                 student?.let { s ->
-                    val updated = s.copy(photoUri = base64)
+                    val updated = s.copy(photoUri = base64, updatedAt = System.currentTimeMillis())
                     student = updated
                     ImageHelper.loadProfilePhoto(base64, photo, android.R.drawable.sym_def_app_icon)
                     lifecycleScope.launch(Dispatchers.IO) {
@@ -349,7 +349,8 @@ class StudentProfileActivity : AppCompatActivity() {
             address = value("address"),
             monthlyFee = fee,
             admissionYear = year,
-            admissionMonth = month
+            admissionMonth = month,
+            updatedAt = System.currentTimeMillis()
         )
 
         lifecycleScope.launch {
@@ -406,7 +407,7 @@ class StudentProfileActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Remove") { _, _ ->
                 lifecycleScope.launch {
-                    val inactive = s.copy(isActive = false)
+                    val inactive = s.copy(isActive = false, updatedAt = System.currentTimeMillis())
                     withContext(Dispatchers.IO) {
                         db.schoolDao().updateStudent(inactive)
                         FirebaseSyncManager.syncStudent(inactive)

@@ -101,7 +101,8 @@ object StudentReceiptActions {
                     val voided = payment.copy(
                         isCancelled = true,
                         cancelReason = reason,
-                        cancelledAt = System.currentTimeMillis()
+                        cancelledAt = System.currentTimeMillis(),
+                        updatedAt = System.currentTimeMillis()
                     )
                     db.schoolDao().recordPayment(voided)
                     FirebaseSyncManager.syncPayment(voided)
